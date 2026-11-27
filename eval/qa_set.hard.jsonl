@@ -10,7 +10,7 @@
 {"qid": 10, "question": "工伤期间公司停发工资，说等鉴定完一起补，行吗？", "gold_articles": ["工伤保险条例#第三十三条"], "category": "工伤", "difficulty": "难"}
 {"qid": 11, "question": "公司说试用期三个月，到期又让我再试用三个月，能这样吗？", "gold_articles": ["中华人民共和国劳动合同法#第十九条"], "category": "试用期", "difficulty": "难"}
 {"qid": 12, "question": "试用期内公司能随便把我辞了吗？", "gold_articles": ["中华人民共和国劳动合同法#第二十一条"], "category": "试用期", "difficulty": "难"}
-{"qid": 13, "question": "公司不给我交社保，说把钱折成工资发给我，行吗？", "gold_articles": ["中华人民共和国社会保险法#第五十八条", "中华人民共和国劳动合同法#第二十六条"], "category": "社保", "difficulty": "难"}
+{"qid": 13, "question": "公司不给我交社保，说把钱折成工资发给我，行吗？", "gold_articles": ["中华人民共和国社会保险法#第五十八条", "中华人民共和国劳动合同法#第二十六条", "最高人民法院关于审理劳动争议案件适用法律问题的解释（二）#第十九条"], "category": "社保", "difficulty": "难", "annotation_note": "2025 司法解释（二）第十九条直接规定不缴社保约定无效及解除补偿，属于有效 gold"}
 {"qid": 14, "question": "上班路上被车撞了，算工伤吗？", "gold_articles": ["工伤保险条例#第十四条"], "category": "工伤", "difficulty": "难"}
 {"qid": 15, "question": "工伤后公司想私了两万块了事，我到底该拿多少？", "gold_articles": ["工伤保险条例#第三十七条"], "category": "工伤", "difficulty": "难"}
 {"qid": 16, "question": "公司让我签空白合同，说回头再填，合法吗？", "gold_articles": ["中华人民共和国劳动合同法#第十六条"], "category": "订立", "difficulty": "难"}

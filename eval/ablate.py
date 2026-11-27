@@ -36,7 +36,7 @@ jieba.setLogLevel(logging.ERROR)
 
 import config  # noqa: E402
 from src.llm import embed, rerank  # noqa: E402
-from src.retrieve import _load, expand  # noqa: E402
+from src.retrieve import _load, expand, rerank_text  # noqa: E402
 from src.tokenize import cut  # noqa: E402
 
 TOP_K = 5
@@ -50,7 +50,7 @@ MODES: list[tuple[str, str, tuple[float, float] | None, bool, str]] = [
     ("③ 混合 RRF（等权）", "rrf", (0.5, 0.5), False, "比纯向量还低，弱信号灌进来"),
     ("④ 混合 + 重排（等权）", "rrf", (0.5, 0.5), True, "重排救回来了"),
     ("⑤ 纯向量 + 重排", "vec", None, True, "重排是主力"),
-    ("③′ 混合 RRF（加权 0.8/0.2）", "rrf", (0.8, 0.2), False, "调权后不再拖后腿"),
+    ("③′ 混合 RRF（加权 0.8/0.2）", "rrf", (0.8, 0.2), False, "较等权 RRF 回升"),
     ("④′ 混合 + 重排（加权 0.8/0.2）", "rrf", (0.8, 0.2), True, "★ 当前线上配置"),
 ]
 
@@ -68,7 +68,8 @@ def fused(vec_idx: list[int], bm_idx: list[int], vec_w: float, bm_w: float) -> l
         score[i] = score.get(i, 0.0) + vec_w / (RRF_K + rank + 1)
     for rank, i in enumerate(bm_idx):
         score[i] = score.get(i, 0.0) + bm_w / (RRF_K + rank + 1)
-    return sorted(score, key=lambda x: -score[x])[:RECALL_K]
+    ordered = sorted(score, key=lambda x: -score[x])[:RECALL_K]
+    return ordered + [i for i in bm_idx[:3] if i not in ordered]
 
 
 def load_rows(argv: list[str]) -> tuple[Path, list[dict], int]:
@@ -139,7 +140,7 @@ def main() -> int:
                 key = (queries[i], tuple(cand))
                 if key not in rerank_cache:
                     docs = [chunks[j]["text"] for j in cand]
-                    ranked = rerank(queries[i], docs, top_n=TOP_K)
+                    ranked = rerank(rerank_text(queries[i]), docs, top_n=TOP_K)
                     # rerank 失败会退化成原顺序（score 全为 None），要显式暴露
                     if all(s is None for _, s in ranked):
                         degraded += 1
@@ -176,8 +177,8 @@ def main() -> int:
     print(f"结论 1｜重排贡献最大：纯向量 {base:.1%} → {reranked:.1%}"
           f"（{(reranked - base) * 100:+.1f} pt）")
     print(f"结论 2｜等权 RRF 有害：混合（等权）{equal:.1%} < 纯向量 {base:.1%}")
-    print(f"结论 3｜加权后 BM25 无害但也无功劳：线上配置 {online:.1%}"
-          f" 与「纯向量 + 重排」{reranked:.1%} 打平")
+    print(f"结论 3｜BM25 保底名额补回精确词候选：线上配置 {online:.1%}"
+          f"，较「纯向量 + 重排」{(online - reranked) * 100:+.1f} pt")
     if degraded:
         print(f"⚠️ 有 {degraded} 次重排调用失败并退化为原顺序，本次结果不可用于截图，请重跑。")
     print(line)

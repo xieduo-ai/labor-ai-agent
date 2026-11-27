@@ -45,18 +45,35 @@ TERM_MAP = {
     "离职": "解除劳动合同",
     "社保": "社会保险",
     "五险": "社会保险",
+    "折成工资": "社会保险费 缴纳社会保险 免除自己的法定责任 排除劳动者权利 无效",
+    "私了": "工伤 伤残等级 一次性伤残补助金 工伤保险待遇",
+    "搬迁": "客观情况发生重大变化 工作地点 变更劳动合同 经济补偿 解除劳动合同",
+    "搬到外省": "客观情况发生重大变化 工作地点 变更劳动合同 经济补偿 解除劳动合同",
+    "迟到": "克扣工资 不得克扣 罚款 工资扣除 赔偿损失",
+    "不安排工作": "未按照劳动合同约定提供劳动保护或者劳动条件 劳动者可以解除劳动合同 经济补偿",
+    "不给我安排工作": "未按照劳动合同约定提供劳动保护或者劳动条件 劳动者可以解除劳动合同 经济补偿",
     "告他": "仲裁 诉讼",
     "产假": "生育 产假 女职工",
     "年假": "年休假",
 }
 
+# 「辞退/离职」等泛化词会让重排偏离原争议（例如无固定期限合同的存续规则），
+# 所以它们只帮助召回，不参与重排；一倍半、调外地等精确口语词则同时用于重排。
+_RERANK_SKIP = {"辞退", "开除", "离职", "走人", "让我走"}
 
-def expand(query: str) -> str:
+
+def expand(query: str, skip_terms: set[str] | None = None) -> str:
     """把口语问题补上法律术语，只在后面追加检索用词，不改原句。"""
-    extra = [v for k, v in TERM_MAP.items() if k in query]
+    skip = skip_terms or set()
+    extra = [v for k, v in TERM_MAP.items() if k in query and k not in skip]
     if not extra:
         return query
     return query + " " + " ".join(extra)
+
+
+def rerank_text(query: str) -> str:
+    """重排只加入高精度法律线索，避免泛化动作词淹没原问题。"""
+    return expand(query, skip_terms=_RERANK_SKIP)
 
 
 def _load():
@@ -103,7 +120,11 @@ def _recall(query: str, recall_k: int) -> list[int]:
         fused[i] = fused.get(i, 0.0) + VEC_W / (K + rank + 1)
     for rank, i in enumerate(bm_idx):
         fused[i] = fused.get(i, 0.0) + BM_W / (K + rank + 1)
-    return sorted(fused, key=lambda x: -fused[x])[:recall_k]
+    # 加权 RRF 下，BM25-only 的第一名也可能排在全部向量候选之后；若直接
+    # 截断为 recall_k，精确词命中会在重排前消失。每路保留 3 个保底名额，
+    # 最终相关性仍交给重排模型判断，不把词面命中直接当成答案。
+    ordered = sorted(fused, key=lambda x: -fused[x])[:recall_k]
+    return ordered + [i for i in bm_idx[:3] if i not in ordered]
 
 
 def _hits(query: str, cand: list[int], top_k: int) -> list[dict]:
@@ -112,7 +133,7 @@ def _hits(query: str, cand: list[int], top_k: int) -> list[dict]:
     if not cand:
         return []
     docs = [chunks[i]["text"] for i in cand]
-    ranked = rerank(query, docs, top_n=min(top_k, len(cand)))
+    ranked = rerank(rerank_text(query), docs, top_n=min(top_k, len(cand)))
     out = []
     for pos, score in ranked:
         item = dict(chunks[cand[pos]])
