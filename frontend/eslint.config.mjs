@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 备用构建目录（已在 .gitignore 中忽略，但 eslint 默认不认）
+    ".next_prev_*/**",
+    "out_prev_*/**",
   ]),
 ]);
 

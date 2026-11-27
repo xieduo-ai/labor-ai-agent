@@ -1,6 +1,11 @@
 "use client";
 
-import type { ReviewItem, ReviewSummary } from "@/lib/api";
+import type {
+  ClauseRef,
+  ReviewItem,
+  ReviewSummary,
+  RevisionItem,
+} from "@/lib/api";
 import { rate } from "@/components/ReviewParts";
 
 /**
@@ -120,6 +125,92 @@ export function ExportReport({
       className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-600 hover:border-brand hover:text-brand"
     >
       ⬇ 导出审查报告（浏览器本地生成）
+    </button>
+  );
+}
+
+/**
+ * 修订版合同导出（Markdown），同样在浏览器本地生成。
+ *
+ * 正文按合同原顺序输出：有修订稿的条款替换为修订文本，其余保留原文；
+ * 文末附逐条修订说明和原文对照，方便劳动者拿去和公司谈，而不是只看到一张风险清单。
+ */
+export function ExportRevision({
+  clauseIndex,
+  revisions,
+}: {
+  clauseIndex: ClauseRef[];
+  revisions: RevisionItem[];
+}) {
+  if (revisions.length === 0) return null;
+
+  function build(): string {
+    const map = new Map(revisions.map((r) => [r.seq, r]));
+    const lines: string[] = [
+      "# 劳动合同（修订建议稿）",
+      "",
+      `生成时间：${new Date().toLocaleString("zh-CN")}`,
+      "",
+      "> 本修订稿由「明契 · 用工合规 AI Agent」基于风险审查结果生成，仅供学习研究，不构成法律意见。",
+      "> 仅修正已识别问题；未修订的条款保留原文，不代表已确认合规。签约前请人工复核。",
+      "",
+      "## 一、修订后正文",
+      "",
+    ];
+
+    clauseIndex.forEach((c) => {
+      const r = map.get(c.seq);
+      lines.push((r?.revised || c.text).trim(), "");
+    });
+
+    lines.push("## 二、修订说明", "");
+    if (revisions.length === 0) {
+      lines.push("本次未生成修订条款。", "");
+    }
+    revisions.forEach((r) => {
+      lines.push(`### ${r.label}`, "");
+      if (r.changes.length > 0) {
+        r.changes.forEach((c) => lines.push(`- ${c}`));
+        lines.push("");
+      }
+      if (r.status === "manual") {
+        lines.push("> 本条未生成可直接替换的修订稿，请按上述修改建议人工调整。", "");
+      }
+      lines.push(`**原文**：${r.original.replace(/\s+/g, " ").trim()}`, "");
+    });
+
+    lines.push(
+      "## 三、说明",
+      "",
+      "- 修订稿只处理审查中识别出的问题，未覆盖全部法律风险。",
+      "- 涉及工资、期限的具体数字，请以双方协商和当地最低工资标准为准。",
+      "- 本文件不落库、不上传第三方，导出过程完全在浏览器本地完成。",
+      ""
+    );
+    return lines.join("\n");
+  }
+
+  function download() {
+    const blob = new Blob([build()], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(
+      d.getDate()
+    ).padStart(2, "0")}`;
+    a.href = url;
+    a.download = `劳动合同修订建议稿-${stamp}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={download}
+      className="rounded-lg border border-brand bg-brand px-3 py-1.5 text-xs text-white hover:opacity-90"
+    >
+      ⬇ 下载修订版合同（Markdown）
     </button>
   );
 }

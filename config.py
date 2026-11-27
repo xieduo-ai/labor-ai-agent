@@ -10,8 +10,9 @@ load_dotenv(ROOT / ".env")
 # ---- 目录 ----
 DATA_RAW = ROOT / "data" / "raw"            # 原始法规 txt
 DATA_PROCESSED = ROOT / "data" / "processed"  # 切分后的 chunks / 向量 / BM25
+AUDIT_DIR = ROOT / "data" / "audit"          # Agent 运行审计（只记元数据，不存原文）
 EVAL_DIR = ROOT / "eval"
-for _d in (DATA_RAW, DATA_PROCESSED, EVAL_DIR):
+for _d in (DATA_RAW, DATA_PROCESSED, AUDIT_DIR, EVAL_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 # ---- 生成模型 ----
@@ -46,6 +47,11 @@ EMBED_MODEL = os.getenv("EMBED_MODEL", "BAAI/bge-m3")
 RERANK_MODEL = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
 USE_RERANK = os.getenv("USE_RERANK", "1") == "1"
 
+# 检索充分性阈值：重排最高分低于它就判定「语料没有依据」，直接给出拒答话术，
+# 不把不相关条文喂给模型硬编答案（0.25 来自实测：库内问题最高分普遍 >0.35，
+# 库外问题（公积金提取、离婚财产）普遍 <0.1）。
+MIN_RELEVANCE = float(os.getenv("MIN_RELEVANCE", "0.25"))
+
 
 def sanity_check() -> None:
     """启动时自检，报错比跑到一半失败好。"""
@@ -55,4 +61,7 @@ def sanity_check() -> None:
     if not EMBED_API_KEY:
         missing.append("EMBED_API_KEY")
     if missing:
-        raise SystemExit(f"缺少配置：{', '.join(missing)}。请复制 .env.example 为 .env 并填写。")
+        # 用 RuntimeError 而不是 SystemExit：调用方（api/review_stream.py 等）用
+        # except Exception 兜住并转成给用户看的错误；SystemExit 继承 BaseException，
+        # 会绕过这些兜底，直接把流/请求中断。
+        raise RuntimeError(f"缺少配置：{', '.join(missing)}。请复制 .env.example 为 .env 并填写。")

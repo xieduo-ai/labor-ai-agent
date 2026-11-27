@@ -199,8 +199,11 @@ if __name__ == "__main__":
     ap.add_argument("--e2e", action="store_true", help="额外跑真实模型端到端测试")
     ap.add_argument("--repeats", type=int, default=3)
     args = ap.parse_args()
-    test_rule_layer()
-    if args.e2e:
-        test_e2e(args.repeats)
+    try:
+        test_rule_layer()
+        if args.e2e:
+            test_e2e(args.repeats)
+    except RuntimeError as e:  # 缺密钥等配置错误：CLI 给一行提示，不打印整段 traceback
+        raise SystemExit(str(e))
     print(f"\n结果：{'全部通过' if _failed == 0 else f'{_failed} 项失败'}")
     raise SystemExit(1 if _failed else 0)

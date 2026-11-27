@@ -4,11 +4,15 @@ import { useMemo, useRef, useState } from "react";
 import {
   errMessage,
   streamReview,
+  type ClauseRef,
+  type ContractFacts,
   type ReviewItem,
   type ReviewSummary,
+  type RevisionItem,
+  type RevisionResult,
 } from "@/lib/api";
-import { ReviewStats, RiskCard } from "@/components/ReviewParts";
-import { ExportReport } from "@/components/ExportReport";
+import { FactsCard, NewRuleBanner, ReviewBoard, ReviewStats } from "@/components/ReviewParts";
+import { ExportReport, ExportRevision } from "@/components/ExportReport";
 
 export default function ReviewPage() {
   const [text, setText] = useState("");
@@ -23,15 +27,20 @@ export default function ReviewPage() {
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [summary, setSummary] = useState<ReviewSummary | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
+  // 原文索引（meta 事件）、要素核对表（facts 事件）、修订稿（revision 事件）
+  const [clauseIndex, setClauseIndex] = useState<ClauseRef[]>([]);
+  const [facts, setFacts] = useState<ContractFacts | null>(null);
+  const [revisions, setRevisions] = useState<RevisionItem[]>([]);
+  const [revisionInfo, setRevisionInfo] = useState<RevisionResult | null>(null);
+  const [revising, setRevising] = useState(false);
+  const [failedSeqs, setFailedSeqs] = useState<number[]>([]);
+  // 每次审查自增：让双栏工作台重新挂载，不把上一份合同的选择带到新合同
+  const [runId, setRunId] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
   // 流式每到达一条就 setState，缓存派生列表避免重复过滤整个数组
   const riskItems = useMemo(
     () => items.filter((it) => it.risk_level !== "无"),
-    [items]
-  );
-  const cleanItems = useMemo(
-    () => items.filter((it) => it.risk_level === "无"),
     [items]
   );
   const cleanCount = items.length - riskItems.length;
@@ -44,11 +53,18 @@ export default function ReviewPage() {
     setErrors([]);
     setExtract(null);
     setStage("idle");
+    setClauseIndex([]);
+    setFacts(null);
+    setRevisions([]);
+    setRevisionInfo(null);
+    setRevising(false);
+    setFailedSeqs([]);
   }
 
   async function start(payload: { text: string } | FormData, path?: string) {
     setLoading(true);
     reset();
+    setRunId((n) => n + 1);
     const ac = new AbortController();
     abortRef.current = ac;
     try {
@@ -65,16 +81,42 @@ export default function ReviewPage() {
             break;
           case "meta":
             setTotal(ev.clauses);
+            setClauseIndex(ev.clause_index ?? []);
             break;
           case "clause":
-            setItems((prev) => [...prev, ...ev.items]);
+            // 给每条结果挂上条款序号，双栏工作台按 seq 对齐原文
+            setItems((prev) => [
+              ...prev,
+              ...ev.items.map((it) => ({ ...it, seq: ev.index })),
+            ]);
             setReviewed(ev.index);
+            break;
+          case "facts":
+            setFacts(ev.facts);
+            break;
+          case "revision_start":
+            setRevising(true);
+            break;
+          case "revision":
+            setRevising(false);
+            setRevisions(ev.items);
+            setRevisionInfo({
+              ok: ev.ok,
+              items: ev.items,
+              skipped: ev.skipped,
+              note: ev.note,
+            });
             break;
           case "done":
             setSummary(ev.summary);
             break;
           case "error":
             setErrors((prev) => [...prev, ev.message]);
+            if (ev.index) {
+              setFailedSeqs((prev) =>
+                prev.includes(ev.index as number) ? prev : [...prev, ev.index as number]
+              );
+            }
             break;
         }
       }, ac.signal, path);
@@ -83,6 +125,7 @@ export default function ReviewPage() {
     } finally {
       setLoading(false);
       setStage("idle");
+      setRevising(false);
       abortRef.current = null;
     }
   }
@@ -212,7 +255,7 @@ export default function ReviewPage() {
             </div>
           )}
 
-          {!loading && !summary && items.length === 0 && errors.length === 0 && (
+          {!loading && !summary && items.length === 0 && errors.length === 0 && !facts && (
             <div className="flex h-64 items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 text-sm text-slate-400">
               审查结果会显示在这里
             </div>
@@ -222,36 +265,20 @@ export default function ReviewPage() {
           {summary && (
             <>
               <ReviewStats summary={summary} cleanCount={cleanCount} />
-              <div className="flex justify-end">
+              <div className="flex flex-wrap justify-end gap-2">
                 <ExportReport items={items} summary={summary} />
+                {revisions.length > 0 && (
+                  <ExportRevision clauseIndex={clauseIndex} revisions={revisions} />
+                )}
               </div>
             </>
           )}
 
-          {/* 风险清单：逐条到达、逐条渲染 */}
-          {riskItems.length > 0 && (
-            <div className={`mt-4 space-y-3 ${loading ? "opacity-95" : ""}`}>
-              {riskItems.map((it, i) => (
-                <RiskCard key={i} item={it} />
-              ))}
-            </div>
-          )}
+          {/* 要素核对：规则字段（期限/工资/试用期）与模型字段（地点/工时/竞业等）都在这里 */}
+          {facts && <FactsCard facts={facts} />}
 
-          {/* 已核对无风险的条款：让报告可复核，而不只是报风险 */}
-          {!loading && cleanItems.length > 0 && (
-            <details className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-              <summary className="cursor-pointer text-xs font-medium text-emerald-800">
-                ✅ 已核对无风险条款（{cleanItems.length} 条）· 点开查看
-              </summary>
-              <ul className="mt-2 space-y-1.5">
-                {cleanItems.map((it, i) => (
-                  <li key={i} className="text-xs leading-relaxed text-emerald-900">
-                    {it.clause_label}：{it.clause.replace(/\s+/g, " ").trim().slice(0, 120)}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          {/* 2025 新规适用横幅：风险卡引用了司法解释（二）时出现 */}
+          <NewRuleBanner items={items} />
 
           {errors.length > 0 && (
             <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700">
@@ -262,9 +289,37 @@ export default function ReviewPage() {
           )}
         </div>
       </div>
+
+      {/* 双栏审查工作台：左原文条款锚点，右问题卡与修订稿；审查过程中即时回填 */}
+      {clauseIndex.length > 0 && (
+        <section className="mt-8">
+          {revising && (
+            <div className="flex items-center gap-2 rounded-xl bg-white p-3 text-xs text-slate-500 shadow-sm">
+              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand border-t-transparent" />
+              ✍️ 正在生成修订版合同…
+            </div>
+          )}
+          {!revising && revisionInfo && revisionInfo.items.length === 0 && revisionInfo.note && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-700">
+              ✍️ {revisionInfo.note}
+            </div>
+          )}
+          {!revising && revisionInfo?.ok && revisionInfo.items.length > 0 && (
+            <div className="text-[11px] text-slate-400">✍️ {revisionInfo.note}</div>
+          )}
+          <ReviewBoard
+            key={runId}
+            clauseIndex={clauseIndex}
+            items={items}
+            revisions={revisions}
+            failed={failedSeqs}
+            loading={loading}
+          />
+        </section>
+      )}
     </div>
   );
 }
 
-// 统计卡与风险卡已抽到 components/ReviewParts.tsx 复用。
+// 统计卡、风险卡、要素卡与双栏工作台已抽到 components/ReviewParts.tsx 复用。
 // RiskCard 用 memo 包裹：流式审查每追加一条，只渲染新增的那张卡。

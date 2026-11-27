@@ -1,18 +1,24 @@
 """SSE 流式合同审查：供 main.py 的 /api/review（文件上传）与 /api/review_text（正文粘贴）共用。
 
 事件序列（前端按 event 字段分发渲染）：
-  meta   -> {"clauses": N}                       条款总数
-  clause -> {"index", "total", "items": [...]}   每审完一条推送，前端边收边渲染
-  done   -> {"summary": {...}}                   汇总指标
-  error  -> {"message": "..."}                   单条失败不中断整体，最后统一汇总
+  meta            -> {"clauses": N, "clause_index": [{seq,label,text}]}  条款总数与原文索引
+  clause          -> {"index", "total", "items": [...]}                  每审完一条推送
+  facts           -> {"facts": {...}}                                    合同要素核对表
+  revision_start  -> {"clauses": N, "note": "..."}                       开始生成修订版合同
+  revision        -> {"ok", "items": [...], "skipped", "note"}           逐条修订稿
+  done            -> {"summary": {...}}                                  汇总指标
+  error           -> {"message": "...", "index": N?}                     单条失败不中断整体
 
 汇总口径与 src/review.review_contract 保持一致（本地复制，不动已验证的评测代码）。
 """
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import Iterator
 
 import config
+from src.contract_facts import extract_contract_facts
 from src.review import _clause_label, review_clause, split_clauses
+from src.revision import revise_clauses
 
 # 单轮处理上限，与 src/review.review_contract 的行为一致
 MAX_CLAUSES = 40
@@ -39,21 +45,38 @@ def stream_review(text: str) -> Iterator[str]:
     contract_ctx = next(
         (c for c in clauses if "合同期限" in c or c.lstrip().startswith("第一条")), ""
     )
+    labels = [_clause_label(c, i) for i, c in enumerate(clauses, 1)]
 
-    yield _sse("meta", {"clauses": len(clauses)})
+    # 原文索引先发给前端：左侧「原文条款」栏在审查开始前就能铺出来，
+    # 后续每条结果按 seq 挂到对应条款上，未审/失败的条款也不会从列表里消失。
+    yield _sse("meta", {
+        "clauses": len(clauses),
+        "clause_index": [
+            {"seq": i, "label": labels[i - 1], "text": c}
+            for i, c in enumerate(clauses, 1)
+        ],
+    })
 
     all_items = []
     failed = 0
+    # 需要修订的条款：只收集有高风险/中风险/低风险的条款，交给修订模块改写
+    risky_entries = []
     for i, clause in enumerate(clauses, 1):
         try:
             res = review_clause(clause, contract_ctx=contract_ctx, contract_text=text)
             base = {
                 "clause": clause,
-                "clause_label": _clause_label(clause, i),
+                "clause_label": labels[i - 1],
                 "sources": res["sources"],
             }
             if res["issues"]:
                 new = [{**base, **it} for it in res["issues"]]
+                risky_entries.append({
+                    "seq": i,
+                    "label": labels[i - 1],
+                    "clause": clause,
+                    "issues": res["issues"],
+                })
             else:
                 new = [{**base, "risk_level": "无", "risk_type": "其他",
                         "issue": "未发现明显风险", "legal_basis": [],
@@ -63,7 +86,42 @@ def stream_review(text: str) -> Iterator[str]:
             yield _sse("clause", {"index": i, "total": len(clauses), "items": new})
         except Exception as e:  # 单条失败不拖垮整份审查
             failed += 1
-            yield _sse("error", {"message": f"第 {i} 条审查失败：{e}"})
+            yield _sse("error", {"message": f"第 {i} 条审查失败：{e}", "index": i})
+
+    if risky_entries:
+        yield _sse("revision_start", {
+            "clauses": len(risky_entries),
+            "note": "正在生成修订版合同…",
+        })
+
+    # 要素抽取与修订生成互不依赖，并行跑；都不影响已经推送的审查结果。
+    facts, revision = None, None
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        facts_future = pool.submit(extract_contract_facts, text)
+        revision_future = (
+            pool.submit(revise_clauses, risky_entries) if risky_entries else None
+        )
+        try:
+            facts = facts_future.result(timeout=180)
+        except Exception as e:  # noqa: BLE001  要素抽取降级，不阻断修订与汇总
+            facts = {
+                "fields": [], "checks": [], "extract_ok": False,
+                "note": f"要素抽取失败：{e}",
+                "summary": {"total": 0, "found": 0, "verified": 0,
+                            "missing": 0, "high": 0, "mid": 0, "low": 0},
+            }
+        yield _sse("facts", {"facts": facts})
+        if revision_future is not None:
+            try:
+                revision = revision_future.result(timeout=180)
+            except Exception as e:  # noqa: BLE001
+                revision = {"ok": False, "items": [], "skipped": 0,
+                            "note": f"修订版生成失败：{e}"}
+            yield _sse("revision", revision)
+    finally:
+        # 客户端中途断开时不要卡在等待线程结束上；两个任务都是纯计算，不落盘
+        pool.shutdown(wait=False, cancel_futures=True)
 
     # 汇总口径与 src/review.review_contract 一致。
     # 注意：没有任何引用时，有效率必须为 None 而不是 1.0——否则「零引用」会被显示成

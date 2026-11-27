@@ -101,11 +101,7 @@ type Block =
   | { t: "table"; head: string[]; body: string[][] }
   | { t: "sp" };
 
-function parseBlocks(
-  text: string,
-  onLawClick?: (name: string) => void,
-  verified?: Set<string>
-): Block[] {
+function parseBlocks(text: string): Block[] {
   const lines = text.split("\n");
   const blocks: Block[] = [];
   let i = 0;
@@ -281,10 +277,7 @@ export function StructuredAnswer({
     () => new Set(verifiedArticles ?? []),
     [verifiedArticles]
   );
-  const sections = useMemo(
-    () => toSections(parseBlocks(text, onLawClick, verified)),
-    [text, streaming, onLawClick, verified]
-  );
+  const sections = useMemo(() => toSections(parseBlocks(text)), [text]);
 
   return (
     <div className="max-w-none space-y-3">

@@ -13,10 +13,11 @@ import json
 from typing import Any, Callable
 
 from src.compensation import SCENARIOS, calc_compensation as _calc
+from src.judicial_rules import match_scenarios
 from src.llm import chat
-from src.qa import answer
-from src.retrieve import search
+from src.retrieve import search_multi
 from src.review import review_contract, split_clauses
+from src.relation import assess_relation
 
 
 # ---------- 工具实现 ----------
@@ -41,19 +42,42 @@ def plan_tasks(goal: str, steps: list[str]) -> dict:
 
 
 def search_law(query: str, top_k: int = 5) -> dict:
-    """检索劳动法条文。返回条号 + 原文，供模型引用时逐字比对。"""
-    hits = search(query, top_k=top_k)
+    """检索劳动法条文。复合问题会自动拆成多个争议点分别检索。
+
+    返回里带 intents：让模型知道用户问了几个争议点，回答时逐点覆盖，
+    避免只答其中一半。命中新规场景时额外返回 new_rules，
+    让模型知道本次适用了 2025-09-01 施行的司法解释（二）。
+    """
+    hits, plan = search_multi(query, top_k=top_k)
+    new_rules = [
+        {
+            "scenario": s.label,
+            "articles": [f"《{law}》{art}" for law, art in s.articles],
+            "hint": s.hint,
+        }
+        for s in match_scenarios(query)
+    ]
     return {
         "count": len(hits),
+        "intents": plan.intents,
+        "sub_queries": plan.queries if plan.multi else [],
+        "new_rules": new_rules,
         "articles": [
             {
                 "law": h.get("law_name", ""),
                 "article": h.get("article_no", ""),
+                # 关联条文来自「法条互相引用」而非命中，标出来让模型知道权重更低
+                "via": h.get("via", ""),
                 "text": (h.get("text", "") or "")[:400],
             }
             for h in hits
         ],
     }
+
+
+def assess_employment_relation(facts: str) -> dict:
+    """分析实际用工场景、责任主体与证据要件；规则见 src/relation.py。"""
+    return assess_relation(facts)
 
 
 def review_contract_tool(contract_text: str) -> dict:
@@ -67,7 +91,7 @@ def review_contract_tool(contract_text: str) -> dict:
         return {"error": f"条款过多（{len(clauses)} 条），请分批审查"}
 
     result = review_contract(text)
-    issues = result.get("issues", []) or []
+    issues = result.get("items", []) or []
     high = [
         {
             "clause_label": it.get("clause_label", ""),
@@ -198,6 +222,27 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "assess_employment_relation",
+            "description": "分析用工关系与责任主体。用户询问确认劳动关系、谁是用人单位、"
+                           "转包/分包、包工头、挂靠、关联单位混同用工、劳务派遣、退休返聘、"
+                           "平台骑手或名为劳务/承揽的实际用工时必须调用。返回条件式结论、"
+                           "责任主体、证据要件和闭集法条原文；不预测胜诉率，也不把用工主体"
+                           "责任等同于确认劳动关系。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "facts": {
+                        "type": "string",
+                        "description": "用户明确陈述的实际用工经过，不得补充用户未说的资质、合同或管理事实",
+                    },
+                },
+                "required": ["facts"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "review_contract",
             "description": "逐条审查劳动合同，返回风险汇总和高风险条款清单。"
                            "用户提供合同全文、要求审查合同时调用。",
@@ -277,6 +322,7 @@ TOOL_SCHEMAS: list[dict] = [
 TOOL_IMPL: dict[str, Callable[..., dict]] = {
     "plan_tasks": plan_tasks,
     "search_law": search_law,
+    "assess_employment_relation": assess_employment_relation,
     "review_contract": review_contract_tool,
     "calc_compensation": calc_compensation_tool,
     "draft_arbitration_letter": draft_arbitration_letter,
@@ -286,6 +332,7 @@ TOOL_IMPL: dict[str, Callable[..., dict]] = {
 TOOL_LABELS = {
     "plan_tasks": "登记执行计划",
     "search_law": "检索法条",
+    "assess_employment_relation": "分析用工关系",
     "review_contract": "审查合同",
     "calc_compensation": "计算赔偿金",
     "draft_arbitration_letter": "起草仲裁申请书",
@@ -311,10 +358,10 @@ if __name__ == "__main__":
     print("== calc 3年 8000 违法解除 ==")
     print(json.dumps(calc_compensation_tool(8000, 3, "illegal"), ensure_ascii=False, indent=2))
     print("== calc 3.5年 8000 N+1 ==")
-    r = calc_compensation_tool(8000, 3.5, "no_fault")
+    r = calc_compensation_tool(8000, 3.5, "objective", advance_notice=True)
     print(r["formula"], "=", r["amount"])
     print("== calc 封顶校验（月薪5万，社平1万→三倍3万）==")
-    r = calc_compensation_tool(50000, 15, "normal", local_avg_wage=10000)
+    r = calc_compensation_tool(50000, 15, "negotiate", local_avg_wage=10000)
     print(r["formula"], "=", r["amount"], "capped:", r["capped"], "n:", r["n_months"])
     print("== search_law 试用期 ==")
     s = search_law("试用期最长可以约定多久", top_k=3)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   CASE_CATEGORIES,
   COMMON_DISPUTES,
@@ -15,6 +15,8 @@ export interface RelatedLaw {
   law: string;
   article: string;
   text: string;
+  /** 「新规适用（场景）」/「关联条文」等来源标记 */
+  via?: string;
 }
 
 type Tab = "law" | "dispute" | "case";
@@ -58,6 +60,10 @@ const LEVEL_HINT: Record<SourceLevel, string> = {
 
 function LawCard({ item, index }: { item: RelatedLaw; index: number }) {
   const [open, setOpen] = useState(false);
+  const isNewRule = item.law.includes("解释（二）");
+  const source = item.via?.startsWith("新规适用")
+    ? item.via.replace("新规适用（", "").replace("）", "")
+    : item.via || "本次检索命中";
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3.5 transition-shadow hover:shadow-sm">
       <div className="flex items-start gap-2">
@@ -72,8 +78,13 @@ function LawCard({ item, index }: { item: RelatedLaw; index: number }) {
             <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
               已核验
             </span>
+            {isNewRule && (
+              <span className="rounded bg-brand/10 px-1.5 py-0.5 text-[10px] font-medium text-brand">
+                2025-09-01 新规
+              </span>
+            )}
             <span className="text-[11px] text-slate-500">{item.article}</span>
-            <span className="text-[10px] text-slate-400">本次检索命中</span>
+            <span className="text-[10px] text-slate-400">{source}</span>
           </div>
         </div>
       </div>
@@ -268,8 +279,10 @@ export function RelatedPanel({
   /** 本次问题闭集匹配到的相关类案（领域外为空） */
   relatedCases: JudgmentCase[];
 }) {
-  const [tab, setTab] = useState<Tab>("case");
-  const [category, setCategory] = useState<string>("all");
+  // 页签与分类都用「用户选择 + 派生回落」表示：不在 effect 里 setState，
+  // 避免级联渲染；选择只在当前问题（autoKey）内有效，换问题自动回到默认页签。
+  const [tabChoice, setTabChoice] = useState<{ key: string; tab: Tab } | null>(null);
+  const [categoryChoice, setCategoryChoice] = useState<{ key: string; value: string } | null>(null);
 
   // 提问后只保留「法规 / 类案」；未提问时才显示「常见争议」。
   // 领域外：法规 0、类案 0，同样不显示常见争议。
@@ -288,22 +301,25 @@ export function RelatedPanel({
   // 用布尔量 laws.length > 0 参与 key，避免流式过程中逐条命中法条时反复把用户
   // 手动切走的页签拉回「法规」。
   const autoKey = `${question}|${hasAsked}|${inDomain}|${laws.length > 0}`;
-  useEffect(() => {
-    if (!hasAsked) {
-      setTab("case");       // 首屏铺全量类案，常见争议仍可切换
-    } else if (!inDomain) {
-      setTab("law");        // 法规 0 的空态，明确说明领域外无资料
-    } else {
-      setTab(laws.length > 0 ? "law" : "case");
-    }
-    setCategory("all");
-  }, [autoKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const defaultTab: Tab = !hasAsked
+    ? "case" // 首屏铺全量类案，常见争议仍可切换
+    : !inDomain
+      ? "law" // 法规 0 的空态，明确说明领域外无资料
+      : laws.length > 0
+        ? "law"
+        : "case";
+  const tabKeys = tabs.map((t) => t.key);
+  const tab: Tab =
+    tabChoice && tabChoice.key === autoKey && tabKeys.includes(tabChoice.tab)
+      ? tabChoice.tab
+      : tabKeys.includes(defaultTab)
+        ? defaultTab
+        : (tabKeys[0] as Tab);
+  const setTab = (next: Tab) => setTabChoice({ key: autoKey, tab: next });
 
-  // 页签状态变化时若当前 tab 已不存在（例如从提问态回到首屏），兜底校正
-  const tabKeys = tabs.map((t) => t.key).join(",");
-  useEffect(() => {
-    if (!tabKeys.split(",").includes(tab)) setTab(tabKeys.split(",")[0] as Tab);
-  }, [tabKeys, tab]);
+  const category =
+    categoryChoice && categoryChoice.key === autoKey ? categoryChoice.value : "all";
+  const setCategory = (next: string) => setCategoryChoice({ key: autoKey, value: next });
 
   const categoryCounts = useMemo(() => {
     const m = new Map<string, number>();

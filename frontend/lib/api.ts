@@ -10,6 +10,8 @@ export interface QASource {
   law_name: string;
   article_no: string;
   text?: string;
+  /** 关联条文 / 新规适用等来源标记；普通检索命中为空 */
+  via?: string;
 }
 
 export interface QAResponse {
@@ -32,6 +34,8 @@ export interface LegalBasis {
 export interface ReviewItem {
   clause: string;
   clause_label: string;
+  /** 该条在合同中的序号（前端按 clause 事件挂上，用于和原文索引对齐） */
+  seq?: number;
   issue: string;
   risk_level: "高" | "中" | "低" | "无" | "未知";
   risk_type: string;
@@ -41,6 +45,66 @@ export interface ReviewItem {
   /** 「如果签了会怎样」：量化后果，人话。无则「—」 */
   consequence: string;
 }
+
+/** 后端 meta 事件里的原文条款索引：审查开始前就能铺出左侧原文栏 */
+export interface ClauseRef {
+  seq: number;
+  label: string;
+  text: string;
+}
+
+/** 合同要素字段：source=rule 表示代码计算，model 表示模型抽取 */
+export interface ContractFactField {
+  key: string;
+  label: string;
+  value: string;
+  quote: string;
+  source: "rule" | "model";
+  /** 模型字段的 quote 是否逐字命中原文；规则字段恒为 true */
+  verified: boolean | null;
+}
+
+export interface ElementCheck {
+  level: "高" | "中" | "低" | "通过";
+  title: string;
+  detail: string;
+  rule: string;
+}
+
+/** 合同要素核对表（/api/review* 的 facts 事件） */
+export interface ContractFacts {
+  fields: ContractFactField[];
+  checks: ElementCheck[];
+  summary: {
+    total: number;
+    found: number;
+    verified: number;
+    missing: number;
+    high: number;
+    mid: number;
+    low: number;
+  };
+  extract_ok: boolean;
+  note: string;
+}
+
+/** 修订稿：revised=模型已改写；manual=仅保留修改建议，需人工改 */
+export interface RevisionItem {
+  seq: number;
+  label: string;
+  original: string;
+  revised: string;
+  changes: string[];
+  status: "revised" | "manual";
+}
+
+export interface RevisionResult {
+  ok: boolean;
+  items: RevisionItem[];
+  skipped: number;
+  note: string;
+}
+
 
 export interface ReviewSummary {
   clauses: number;
@@ -58,10 +122,13 @@ export interface ReviewSummary {
 
 // SSE 事件：与后端 api/review_stream.py 的事件序列一致
 export type ReviewStreamEvent =
-  | { event: "meta"; clauses: number }
+  | { event: "meta"; clauses: number; clause_index?: ClauseRef[] }
   | { event: "clause"; index: number; total: number; items: ReviewItem[] }
+  | { event: "facts"; facts: ContractFacts }
+  | { event: "revision_start"; clauses: number; note: string }
+  | ({ event: "revision" } & RevisionResult)
   | { event: "done"; summary: ReviewSummary }
-  | { event: "error"; message: string }
+  | { event: "error"; message: string; index?: number }
   // 多模态专属：开始识别 / 识别完成（原文供用户核对）
   | { event: "extract_start"; note: string }
   | {
@@ -72,11 +139,37 @@ export type ReviewStreamEvent =
       chars: number;
     };
 
+/** 用户原话中提取出的一项事实；origin 区分本轮陈述与历史轮次继承 */
+export interface FactSlot {
+  value: string | number | boolean;
+  evidence: string;
+  label: string;
+  display: string;
+  turn: number;
+  origin: "current" | "history";
+}
+
+/** 计算前事实闸门：只合并用户消息，不采信助手历史回答 */
+export interface FactAudit {
+  slots: Record<string, FactSlot>;
+  known: string[];
+  claims: string[];
+  claim_labels: string[];
+  required: string[];
+  missing: string[];
+  missing_labels: string[];
+  complete: boolean;
+  turns: number;
+  carried_from_history: string[];
+}
+
 // SSE 事件：与后端 api/agent.py 的事件序列一致
 export type AgentStreamEvent =
   // 进入工具循环之前的领域前置判定（src/domain_guard.py）。
   // in_domain=false 时后端短路：不检索法条、不调工具、不生成类案。
   | { event: "domain"; in_domain: boolean; topic: string; notice: string; confidence: string }
+  // 领域内、工具循环前推送；多轮补充事实时会带来源轮次
+  | ({ event: "facts" } & FactAudit)
   // 复杂任务第一步：模型自主登记的执行计划（src/tools.plan_tasks）
   | { event: "plan"; goal: string; steps: string[] }
   | {
@@ -92,7 +185,23 @@ export type AgentStreamEvent =
       result?: Record<string, unknown>;
     }
   | { event: "token"; text: string }
-  | { event: "done"; tools_used: string[]; rounds: number; citation_audit?: CitationAudit | null; in_domain?: boolean }
+  // 输出前的计划核对发现硬缺口，后端已补跑一轮工具（最多一次）
+  | { event: "repair"; reasons: string[] }
+  | {
+      event: "done";
+      tools_used: string[];
+      rounds: number;
+      citation_audit?: CitationAudit | null;
+      in_domain?: boolean;
+      /** 计划承诺的工具与实际调用的核对结果 */
+      plan_audit?: PlanAudit | null;
+      fact_audit?: FactAudit | null;
+      /** 计算参数被事实闸门拦截的次数，不计入 tools_used */
+      fact_blocks?: number;
+      /** 本次是否触发过自修复 */
+      repaired?: boolean;
+      repair_reasons?: string[];
+    }
   | { event: "error"; message: string };
 
 /** 后端把回答里每个条号与本次 search_law 命中做比对的结果 */
@@ -101,6 +210,15 @@ export interface CitationAudit {
   verified: number;
   unverified: string[];
   whitelist: string[];
+}
+
+/** 计划承诺的工具 vs 实际调用的核对结果（后端 _plan_audit） */
+export interface PlanAudit {
+  planned: number;
+  covered: number;
+  uncovered: string[];
+  missing_tools: string[];
+  complete: boolean;
 }
 
 // ---------- 请求 ----------

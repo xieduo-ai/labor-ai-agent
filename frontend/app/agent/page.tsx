@@ -2,8 +2,18 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { askQA, errMessage, streamAgent, type AgentStreamEvent, type CitationAudit } from "@/lib/api";
+import {
+  askQA,
+  errMessage,
+  streamAgent,
+  type AgentStreamEvent,
+  type CitationAudit,
+  type FactAudit,
+  type PlanAudit,
+} from "@/lib/api";
 import { AgentPlan } from "@/components/AgentPlan";
+import { AgentAuditPanel, FactBlockDetail } from "@/components/AgentAuditPanel";
+import { RelationResult } from "@/components/RelationResult";
 import { StructuredAnswer } from "@/components/StructuredAnswer";
 import { RelatedPanel, type RelatedLaw } from "@/components/RelatedPanel";
 import { COMMON_DISPUTES, JUDGMENT_CASES, type JudgmentCase } from "@/data/caseRefs";
@@ -81,6 +91,7 @@ function argsText(tool: string, args?: Record<string, unknown>): string {
     return `月薪 ${args.monthly_wage} 元 · 工龄 ${args.work_years} 年 · ${s}`;
   }
   if (tool === "review_contract") return `合同 ${String(args.contract_text ?? "").length} 字`;
+  if (tool === "assess_employment_relation") return "仅使用全部用户轮次原话，不采信模型补述";
   if (tool === "draft_arbitration_letter") return "按当事人陈述起草";
   return Object.entries(args).map(([k, v]) => `${k}=${String(v)}`).join(" · ");
 }
@@ -103,7 +114,11 @@ function ResultDetail({ step }: { step: ToolStep }) {
       </div>
     );
   }
+  if (step.tool === "assess_employment_relation") {
+    return <RelationResult result={r} />;
+  }
   if (step.tool === "calc_compensation") {
+    if (r.fact_check === "blocked") return <FactBlockDetail result={r} />;
     return (
       <div className="mt-2 rounded-lg bg-slate-50 p-3">
         <div className="text-lg font-bold text-slate-900">¥ {Number(r.amount ?? 0).toLocaleString()}</div>
@@ -168,6 +183,10 @@ export default function AgentPage() {
   const [plan, setPlan] = useState<{ goal: string; steps: string[] } | null>(null);
   const [laws, setLaws] = useState<RelatedLaw[]>([]);
   const [citationAudit, setCitationAudit] = useState<CitationAudit | null>(null);
+  const [planAudit, setPlanAudit] = useState<PlanAudit | null>(null);
+  const [factAudit, setFactAudit] = useState<FactAudit | null>(null);
+  const [factBlocks, setFactBlocks] = useState(0);
+  const [repairReasons, setRepairReasons] = useState<string[]>([]);
   const [panelOpen, setPanelOpen] = useState(true);
   const [processOpen, setProcessOpen] = useState(false);
   const [lastQuestion, setLastQuestion] = useState("");
@@ -175,6 +194,8 @@ export default function AgentPage() {
   // 模式：deep=工具链+资料栏（默认，功能最全）；quick=单次检索快答，不进工具链、不渲染执行过程
   const [mode, setMode] = useState<"deep" | "quick">("deep");
   const abortRef = useRef<AbortController | null>(null);
+  // 仅保存真实对话轮次；发送时复制，避免流式更新污染本轮请求。
+  const historyRef = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
 
   const completedCount = useMemo(() => steps.filter((s) => s.status === "done").length, [steps]);
   const speakText = useMemo(() => answer.replace(/\*\*/g, ""), [answer]);
@@ -191,7 +212,7 @@ export default function AgentPage() {
 
   /** 每次检索命中都累加进右侧资料栏（去重），只收真实工具返回值 */
   const collectLaws = useCallback((result?: Record<string, unknown>) => {
-    const arts = (result?.articles as Array<{ law: string; article: string; text: string }>) ?? [];
+    const arts = (result?.articles as Array<{ law: string; article: string; text: string; via?: string }>) ?? [];
     if (!arts.length) return;
     setLaws((prev) => {
       const seen = new Set(prev.map((l) => `${l.law}-${l.article}`));
@@ -200,7 +221,7 @@ export default function AgentPage() {
         const k = `${a.law}-${a.article}`;
         if (!seen.has(k)) {
           seen.add(k);
-          next.push({ law: a.law, article: a.article, text: a.text });
+          next.push({ law: a.law, article: a.article, text: a.text, via: a.via ?? "" });
         }
       }
       return next;
@@ -218,26 +239,35 @@ export default function AgentPage() {
     setPlan(null);
     setLaws([]);
     setCitationAudit(null);
+    setPlanAudit(null);
+    setFactAudit(null);
+    setFactBlocks(0);
+    setRepairReasons([]);
     setDomain(null);
     setLastQuestion(msg);
-    setInput(msg);
+    setInput("");
     setProcessOpen(false);
 
     // 快速问答：单次检索 + 单次生成，不进工具链，也不渲染「执行过程」时间线。
     if (mode === "quick") {
       try {
-        const data = await askQA(msg);
+        const data = await askQA(msg, [...historyRef.current]);
         setAnswer(data.answer);
         setLaws(
           (data.sources ?? []).map((s) => ({
             law: s.law_name,
             article: s.article_no,
             text: s.text ?? "",
+            via: s.via ?? "",
           }))
         );
         if (data.in_domain === false) {
           setDomain({ in_domain: false, topic: data.topic ?? "", notice: data.notice ?? "" });
         }
+        historyRef.current.push(
+          { role: "user", content: msg },
+          { role: "assistant", content: data.answer }
+        );
       } catch (e) {
         setError(errMessage(e));
       } finally {
@@ -253,8 +283,10 @@ export default function AgentPage() {
     // 避免首字延迟期间页面像「卡死」（对应教师提出的技术风险点）。答完后再收起。
     setProcessOpen(true);
 
+    let finalAnswer = "";
+    let streamFailed = false;
     try {
-      await streamAgent({ message: msg }, (ev: AgentStreamEvent) => {
+      await streamAgent({ message: msg, history: [...historyRef.current] }, (ev: AgentStreamEvent) => {
         switch (ev.event) {
           case "domain":
             setDomain({
@@ -264,6 +296,9 @@ export default function AgentPage() {
             });
             // 领域外后端短路，不会推 plan/step，无需展开「执行过程」
             if (!ev.in_domain) setProcessOpen(false);
+            break;
+          case "facts":
+            setFactAudit(ev);
             break;
           case "plan":
             setPlan({ goal: ev.goal, steps: ev.steps });
@@ -275,7 +310,9 @@ export default function AgentPage() {
                 { tool: ev.tool, label: ev.label, args: ev.args, status: "running" },
               ]);
             } else {
-              if (ev.tool === "search_law") collectLaws(ev.result);
+              if (ev.tool === "search_law" || ev.tool === "assess_employment_relation") {
+                collectLaws(ev.result);
+              }
               setSteps((prev) => {
                 const next = [...prev];
                 for (let i = next.length - 1; i >= 0; i--) {
@@ -289,17 +326,31 @@ export default function AgentPage() {
             }
             break;
           case "token":
+            finalAnswer += ev.text;
             setAnswer((prev) => prev + ev.text);
+            break;
+          case "repair":
+            setRepairReasons(ev.reasons);
             break;
           case "done":
             setRounds(ev.rounds);
             setCitationAudit(ev.citation_audit ?? null);
+            setPlanAudit(ev.plan_audit ?? null);
+            if (ev.fact_audit) setFactAudit(ev.fact_audit);
+            setFactBlocks(ev.fact_blocks ?? 0);
             break;
           case "error":
+            streamFailed = true;
             setError(ev.message);
             break;
         }
       }, ac.signal);
+      if (!streamFailed && finalAnswer.trim()) {
+        historyRef.current.push(
+          { role: "user", content: msg },
+          { role: "assistant", content: finalAnswer }
+        );
+      }
     } catch (e) {
       setError(errMessage(e));
     } finally {
@@ -310,8 +361,10 @@ export default function AgentPage() {
 
   const newChat = useCallback(() => {
     abortRef.current?.abort();
+    historyRef.current = [];
     setInput(""); setSteps([]); setAnswer(""); setError(""); setRounds(0);
     setExpanded(null); setPlan(null); setLaws([]); setCitationAudit(null); setLastQuestion("");
+    setPlanAudit(null); setFactAudit(null); setFactBlocks(0); setRepairReasons([]);
     setDomain(null); setProcessOpen(false); setLoading(false);
   }, []);
 
@@ -422,28 +475,54 @@ export default function AgentPage() {
             )}
 
             {/* 执行过程：默认收起，点开看完整计划与工具时间线 */}
-            {(plan || steps.length > 0) && (
+            {(plan || steps.length > 0 || factAudit) && (
               <div className="mb-5 rounded-xl border border-slate-200 bg-white">
                 <button onClick={() => setProcessOpen(!processOpen)}
                   className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left">
                   <span className="text-[12px] text-slate-500">{processOpen ? "▾" : "▸"}</span>
                   <span className="text-[12px] font-medium text-slate-600">执行过程</span>
                   <span className="ml-auto text-[11px] text-slate-400">
-                    {rounds > 0 ? `${rounds} 轮决策 · ` : ""}{completedCount}/{steps.length} 次工具已完成
+                    {planAudit && planAudit.planned > 0
+                      ? `计划核对 ${planAudit.covered}/${planAudit.planned} · `
+                      : ""}
+                    {repairReasons.length > 0 ? "已自修复 · " : ""}
+                    {rounds > 0 ? `${rounds} 轮决策 · ` : ""}
+                    {steps.length > 0 ? `${completedCount}/${steps.length} 个工具已有结果` : "无工具调用"}
                   </span>
                 </button>
 
                 {processOpen && (
                   <div className="border-t border-slate-100 px-3.5 py-3">
+                    <div className="mb-3">
+                      <AgentAuditPanel
+                        factAudit={factAudit}
+                        planAudit={planAudit}
+                        citationAudit={citationAudit}
+                        steps={steps}
+                        factBlocks={factBlocks}
+                      />
+                    </div>
+                    {repairReasons.length > 0 && (
+                      <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-800">
+                        <div className="font-medium">执行核对发现缺口，已自动补调工具（1 次）</div>
+                        <ul className="mt-1 list-inside list-disc">
+                          {repairReasons.map((r, i) => <li key={i}>{r}</li>)}
+                        </ul>
+                      </div>
+                    )}
                     {plan && <AgentPlan goal={plan.goal} steps={plan.steps} />}
                     <div className="mt-3 space-y-3">
                       {steps.map((s, i) => (
                         <div key={i} className="flex gap-3">
                           <div className="flex flex-col items-center">
                             <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${
-                              s.status === "done" ? "bg-emerald-50 text-emerald-600" : "bg-brand/10 text-brand"
+                              s.result?.fact_check === "blocked"
+                                ? "bg-amber-50 text-amber-700"
+                                : s.status === "done"
+                                  ? "bg-emerald-50 text-emerald-600"
+                                  : "bg-brand/10 text-brand"
                             }`}>
-                              {s.status === "done" ? "✓" : "…"}
+                              {s.result?.fact_check === "blocked" ? "!" : s.status === "done" ? "✓" : "…"}
                             </div>
                             {i < steps.length - 1 && <div className="mt-1 w-px flex-1 bg-slate-200" />}
                           </div>
@@ -461,7 +540,11 @@ export default function AgentPage() {
                             {s.args && <div className="mt-1 text-[11px] text-slate-500">入参：{argsText(s.tool, s.args)}</div>}
                             {s.detail && (
                               <div className={`mt-1.5 rounded-lg px-3 py-2 text-[11px] ${
-                                s.status === "done" ? "bg-emerald-50/60 text-emerald-800" : "bg-slate-50 text-slate-600"
+                                s.result?.fact_check === "blocked"
+                                  ? "bg-amber-50 text-amber-800"
+                                  : s.status === "done"
+                                    ? "bg-emerald-50/60 text-emerald-800"
+                                    : "bg-slate-50 text-slate-600"
                               }`}>{s.detail}</div>
                             )}
                             {s.result && (s.result.fact_warnings as string[] | undefined)?.length ? (
@@ -586,6 +669,9 @@ export default function AgentPage() {
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] text-slate-500">Agent 工具循环</span>
+              <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] text-slate-500">多轮事实继承</span>
+              <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] text-slate-500">用工关系认定</span>
+              <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] text-slate-500">计算前防猜数</span>
               <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] text-slate-500">闭集引用</span>
               <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] text-slate-500">逐字核验</span>
               <span className="ml-auto text-[10px] text-slate-400">Enter 发送 · Shift+Enter 换行</span>

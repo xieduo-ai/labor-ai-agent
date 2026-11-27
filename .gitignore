@@ -5,6 +5,8 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 eval/retrieval_result.csv
+eval/multi_intent_result.csv
+data/audit/
 .streamlit/secrets.toml
 .DS_Store
 

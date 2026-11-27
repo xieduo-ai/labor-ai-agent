@@ -15,6 +15,7 @@ import sys
 
 import config
 from src.compliance_rules import enforce_probation_rules
+from src.judicial_rules import apply_review_rules
 from src.llm import chat
 from src.prompts import REVIEW_SYSTEM
 from src.retrieve import search
@@ -24,10 +25,15 @@ CLAUSE_RE = re.compile(
     r"^\s*(第[一二三四五六七八九十百零]+条|[一二三四五六七八九十]+[、．.]|\d+[、．.]|（[一二三四五六七八九十]+）)"
 )
 
+# 从 PDF / 图片转写出来的合同常把多条挤在一行：「……。第二条 ……」。
+# 只在句末标点后紧跟「第X条」时补一个换行，避免把正文里的「依据第X条」切断。
+_INLINE_CLAUSE_RE = re.compile(r"(?<=[。；;])\s*(?=第[一二三四五六七八九十百零]+条)")
+
 _LEVELS = {"高", "中", "低"}
 
 
 def split_clauses(text: str):
+    text = _INLINE_CLAUSE_RE.sub("\n", text or "")
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     clauses, cur = [], []
     for line in lines:
@@ -125,7 +131,11 @@ def _review_query(clause: str) -> str:
 
 def review_clause(clause: str, contract_ctx: str = "", top_k: int = 6,
                   contract_text: str = "") -> dict:
-    hits = search(_review_query(clause), top_k=top_k)
+    # 新规注入看条款原文（inject_text），检索词仍可用扩展后的版本，
+    # 避免扩展词「经济补偿」把「未约定补偿」场景误判成已约定。
+    hits = search(
+        _review_query(clause), top_k=top_k, use_new_rules=True, inject_text=clause
+    )
     ctx = "\n\n".join(
         f"[{i}] 《{h['law_name']}》{h['article_no']}\n{h['text']}"
         for i, h in enumerate(hits, 1)
@@ -163,10 +173,20 @@ def review_clause(clause: str, contract_ctx: str = "", top_k: int = 6,
     if audit["applied"]:
         print(f"[rule] {audit['verdict']} -> {audit['action']}", file=sys.stderr)
 
+    # 司法解释（二）确定性补引：竞业限制、放弃社保这类有明确新规的场景，
+    # 即使模型没从候选里选中，也把条文补进 legal_basis（quote 取自索引原文）。
+    issues, judicial_audit = apply_review_rules(issues, clause)
+    if judicial_audit["applied"]:
+        print(
+            f"[new-rule] {clause[:20]}… -> {judicial_audit['articles']}",
+            file=sys.stderr,
+        )
+
     return {
         "issues": issues,
         "sources": [{"law_name": h["law_name"], "article_no": h["article_no"]} for h in hits],
         "rule_audit": audit,
+        "judicial_audit": judicial_audit,
     }
 
 
@@ -219,11 +239,13 @@ def review_contract(text: str, max_clauses: int = 40) -> dict:
 
 
 if __name__ == "__main__":
-    import sys
     from pathlib import Path
 
     if len(sys.argv) < 2:
         raise SystemExit("用法：python -m src.review path/to/contract.txt")
     txt = Path(sys.argv[1]).read_text(encoding="utf-8")
-    report = review_contract(txt)
+    try:
+        report = review_contract(txt)
+    except RuntimeError as e:  # 缺密钥等配置错误：CLI 给一行提示，不打印整段 traceback
+        raise SystemExit(str(e))
     print(json.dumps(report, ensure_ascii=False, indent=2))

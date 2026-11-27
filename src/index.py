@@ -69,4 +69,7 @@ def build(force: bool = False):
 
 
 if __name__ == "__main__":
-    build(force="--force" in sys.argv)
+    try:
+        build(force="--force" in sys.argv)
+    except RuntimeError as e:  # 缺密钥等配置错误：CLI 给一行提示，不打印整段 traceback
+        raise SystemExit(str(e))

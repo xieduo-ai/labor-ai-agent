@@ -94,6 +94,21 @@ def _years_from_dates(m: re.Match[str]) -> float | None:
     return round((days + 1) / 365.25, 3) if days > 0 else None
 
 
+def parse_contract_dates(text: str) -> dict:
+    """解析「自X年X月X日起至X年X月X日止」，返回 ISO 日期；解析失败返回空串。"""
+    m = _DATE_RE.search((text or "").replace(" ", ""))
+    if not m:
+        return {"start": "", "end": ""}
+    y1, mo1, d1, y2, mo2, d2 = map(int, m.groups())
+    try:
+        return {
+            "start": date(y1, mo1, d1).isoformat(),
+            "end": date(y2, mo2, d2).isoformat(),
+        }
+    except ValueError:
+        return {"start": "", "end": ""}
+
+
 def parse_contract_term(text: str) -> dict:
     """从合同全文里解析出期限与试用期，解析不出来就如实返回 None（不猜）。"""
     t = (text or "").replace(" ", "")
@@ -341,7 +356,7 @@ def enforce_probation_rules(issues: list, clause: str, contract_text: str, hits:
         "legal_basis": basis,
         "insufficient_basis": False,
         "suggestion": f"将试用期调整为不超过 {ev['limit_months']} 个月，或重新约定合同期限",
-        "consequence": f"违法约定试用期，超期期间的试用期按转正工资计薪；员工可主张赔偿金，劳动行政部门可责令改正并处以罚款。",
+        "consequence": "违法约定试用期，超期期间的试用期按转正工资计薪；员工可主张赔偿金，劳动行政部门可责令改正并处以罚款。",
         "rule_verified": True,
     }
     audit.update(applied=True, action="补上模型漏报的试用期超期", added=1)
