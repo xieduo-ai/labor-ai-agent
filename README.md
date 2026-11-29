@@ -7,6 +7,8 @@
 
 面向中小企业的用工合规助手。核心是一条 **「按条切分 → BM25 + 向量混合检索 → RRF 融合 → Cross-Encoder 重排 → 强制引用生成」** 的 RAG pipeline，外加一套自建的劳动法评测集。
 
+在此之上还有一层 **案件操作系统（Case OS）**：把一次咨询沉淀成可续办、可核验的案件档案——焦点、要件、证据、期限、金额、文书都有结构，金额由确定性计算器产生，事实带出处，版本可回溯。
+
 ## 团队信息
 
 | 项 | 内容 |
@@ -74,6 +76,11 @@ eval/qa_set.bench.jsonl     20 题对照集（法理排序开关配对测量）
 eval/test_legal_rank.py     法理排序闭集约束测试（不调模型）
 eval/test_source_priority.py 来源优先级/同条互斥规则测试（不调模型）
 eval/test_retrieval_fallback.py 模型服务故障降级测试（不调模型）
+eval/test_case_analysis.py 案件链路：事实 → 焦点 → 要件/期限/金额（不调模型）
+eval/test_case_store.py    落库、版本、回滚、续办（不调模型）
+eval/test_documents.py     证据清单与仲裁申请书（不调模型）
+eval/test_cases_api.py     /api/cases 全链路（不调模型）
+eval/test_compensation_scenarios.py 19 个计算场景的边界与报错（不调模型）
 eval/run_eval.py           检索前 5 条命中任一 gold 即算召回，输出 Recall@5 + 明细 CSV
 data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.md
 ```
@@ -191,6 +198,56 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 真实 402（余额不足）故障下已验证：检索与问答请求都能完整返回，不再抛 500；
 离线测试见 `eval/test_retrieval_fallback.py`，法理排序闭集约束见 `eval/test_legal_rank.py`。
 
+## 案件操作系统（Case OS）
+
+问答回答的是「这条法律怎么规定」，合同审查回答的是「这份合同有什么坑」，但真实咨询的终点是
+「我这个案子能主张什么、要什么证据、多久内提、大概多少钱、申请书怎么写」。这一层不新增一套问答，
+而是把案件本身做成数据结构。
+
+### 三层结构
+
+| 层 | 内容 | 实现 |
+|---|---|---|
+| 案件模型 | 当事人、事件、事实（含出处）、焦点、要件、证据、期限、金额、文书、审计 | `src/case_model.py` |
+| 争议焦点 | 24 个焦点（12 核心 + 12 扩展），每个焦点带条文、要件、举证责任、证据清单、期限键、计算场景 | `src/issue_taxonomy.py` |
+| 期限与金额 | 9 条期限规则；19 个计算场景 | `src/deadlines.py`、`src/compensation.py` |
+
+### 确定性边界
+
+- **焦点是闭集**：24 个焦点先按触发词召回，完全没有命中才让模型做闭集兜底分类；模型不能发明新焦点。
+- **条文可校验**：每个焦点引用的法条都在 `data/processed/chunks.jsonl` 里逐条核对过，生成文书时只从这里取。
+- **金额只由计算器产生**：`case_analysis` 只负责组装入参，金额一律调用 `compensation.calc_compensation`；事实不够就算不出来，直接转为缺口与追问，模型不参与算数。
+- **缺口不猜**：必需事实缺失时焦点状态为 `partial / candidate`，输出缺失清单和下一步问题，不补默认值。
+- **互斥救济不相加**：违法解除 2N、协商解除 N 等属于同一组（`termination_remedy`），只择一列明，其余进「救济方案说明」。
+- **期限口径固定**：期间开始当日不计入、最后一日遇休息日或节假日顺延、中止需显式传入，统一由 `src/deadlines.py` 计算。
+
+### 文书生成
+
+`src/documents.py` 输出两类可直接使用的 Markdown 文书：
+
+- **证据清单**：跨焦点合并同一份证据，标注证明对象、关联焦点、持有状态（已持有/待补充/有争议），缺失项单列并给取证建议；
+- **仲裁申请书**：当事人、仲裁请求、事实与理由（逐焦点列要件事实与法条）、法律依据、证据、管辖、落款。
+
+两者都不编事实、不编金额：金额取自案件里的 `Amount`，法条取自焦点的闭集引用，缺什么写「待补充」。
+
+### 持久化与续办
+
+`src/case_store.py` 用 SQLite 落 `Case.to_dict()`：`cases` 表只留最新版，`case_versions` 追加保留每一版快照；
+回滚也是追加新版本，历史不被覆盖。补充新事实（如「月薪其实是 9000」）时，旧事实带原出处保留、新值覆盖，
+焦点沿用原案件重算。数据库位于本地 `data/cases/`，已排除在版本库外。
+
+### API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/cases/analyze` | 分析并落库；带 `case_id` 即续办 |
+| GET | `/api/cases` | 案件列表（摘要，支持 `status` / `query`） |
+| GET | `/api/cases/{case_id}` | 完整案件 + 摘要 |
+| DELETE | `/api/cases/{case_id}` | 彻底删除（含历史版本） |
+| GET | `/api/cases/{case_id}/versions` | 版本列表 |
+| POST | `/api/cases/{case_id}/rollback/{version}` | 回滚（追加新版本） |
+| POST | `/api/cases/{case_id}/documents` | 生成证据清单或仲裁申请书 |
+
 ## 架构
 
 ```
@@ -207,7 +264,11 @@ embeddings.npy + bm25.pkl
 src/qa.py          问答（强制引用 + 资料不足则拒答）
 src/review.py      合同逐条审查（多问题拆分 + 合同期限背景 + closed-set 引用 + 摘录逐字核验）
 src/vision.py      合同照片 / 扫描件识别（视觉模型只做「读字」，不改审查逻辑）
-src/compensation.py 第 47/87 条经济补偿规则（三倍封顶、12 年上限、违法解除 2N）
+src/compensation.py 19 个计算场景（N/2N/代通知金、二倍工资、年假、加班、工伤、试用期、竞业等）
+src/case_model.py   案件聚合根：事实（含出处）、焦点、要件、证据、期限、金额、文书、审计
+src/case_analysis.py 事实抽取（正则 + 模型）→ 焦点实例化 → 期限/金额 → 缺口与追问
+src/case_store.py   案件落库与版本快照（SQLite，本地 data/cases/）
+src/documents.py    证据清单与结构化仲裁申请书（金额/法条只取自案件档案）
 src/tools.py       Agent 工具实现 + function calling schema（登记执行计划 / 查法条 / 审合同 / 算赔偿 / 写仲裁申请书）
    ▼
 app.py             Streamlit 界面（评测复现用）
@@ -216,6 +277,7 @@ main.py            FastAPI 后端（Web 版唯一入口）
   ├─ /api/agent/stream, /api/agent/run                 规划 + 多轮 Function Calling 工具循环（SSE 展示计划与调用过程）
   ├─ /api/qa, /api/calc, /api/health                   问答 / 赔偿计算 / 探活
   ├─ /api/transcribe                                    语音录音转文字（服务端 ASR，音频不落盘）
+  ├─ /api/cases/*                                       案件分析/续办/版本/回滚/文书（api/cases.py）
   └─ api/review_stream.py, api/agent.py                 流式编排层（不改动已评测的 src/review.py）
 frontend/          Next.js 前端（App Router 5 页面，fetch 流式解析 SSE，拍照上传 + 语音输入/朗读）
   ├─ components/   可复用组件（风险卡 memo、统计卡、执行计划、引用列表、语音、富文本）
@@ -248,6 +310,13 @@ python -m src.qa "试用期最长可以约定多久"
 python eval/run_eval.py eval/qa_set.hard.jsonl   # 评测
 python -m src.review data/contracts/合同A-科技公司.txt  # 合同审查
 streamlit run app.py          # Streamlit 界面
+
+# 案件操作系统：确定性回归测试（不调模型，直接跑断言）
+python eval/test_case_analysis.py
+python eval/test_case_store.py
+python eval/test_documents.py
+python eval/test_cases_api.py
+python eval/test_compensation_scenarios.py
 ```
 
 ### Web 版（FastAPI + Next.js）
