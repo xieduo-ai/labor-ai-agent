@@ -8,6 +8,7 @@ const NAV = [
   { href: "/agent", label: "劳动者助手" },
   { href: "/review", label: "审合同" },
   { href: "/worker/calculator", label: "赔偿计算器" },
+  { href: "/cases", label: "案件工作台" },
 ];
 
 /**

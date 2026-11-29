@@ -25,7 +25,7 @@
 |---|---|---|
 | 入口 | `streamlit run app.py` | `uvicorn main:app` + `cd frontend && npm run dev` |
 | 合同审查 | 整份一次性返回 | **SSE 流式**，每审完一条立即推送渲染 |
-| 界面 | 单页 | 落地页 / 劳动者问答 / 合同审查 / 赔偿计算器 / Agent |
+| 界面 | Next.js | 落地页 / 劳动者问答 / 合同审查 / 赔偿计算器 / Agent / **案件工作台** |
 
 ## 为什么做这个
 
