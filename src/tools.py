@@ -115,7 +115,7 @@ def review_contract_tool(contract_text: str) -> dict:
 
 
 def calc_compensation_tool(
-    monthly_wage: float,
+    monthly_wage: float = 0.0,
     work_years: float = 0.0,
     scenario: str = "illegal",
     local_avg_wage: float | None = None,
@@ -126,6 +126,20 @@ def calc_compensation_tool(
     hrs_rest: float = 0.0,
     hrs_legal: float = 0.0,
     injury_grade: int = 10,
+    contract_months: float = 0.0,
+    unfixed_term: bool = False,
+    probation_months: float = 0.0,
+    probation_served_months: float | None = None,
+    regular_wage: float | None = None,
+    unpaid_amount: float = 0.0,
+    unpaid_months: float = 0.0,
+    non_compete_months: float = 1.0,
+    local_min_wage: float = 0.0,
+    training_cost: float = 0.0,
+    service_months: float = 0.0,
+    service_remaining_months: float = 0.0,
+    deposit_amount: float = 0.0,
+    min_wage_months: float = 1.0,
 ) -> dict:
     """算经济补偿/赔偿金/专项索赔。规则见 src/compensation.py。"""
     try:
@@ -141,6 +155,21 @@ def calc_compensation_tool(
             hrs_rest=float(hrs_rest),
             hrs_legal=float(hrs_legal),
             injury_grade=int(injury_grade),
+            contract_months=float(contract_months),
+            unfixed_term=bool(unfixed_term),
+            probation_months=float(probation_months),
+            probation_served_months=(float(probation_served_months)
+                                     if probation_served_months is not None else None),
+            regular_wage=float(regular_wage) if regular_wage is not None else None,
+            unpaid_amount=float(unpaid_amount),
+            unpaid_months=float(unpaid_months),
+            non_compete_months=float(non_compete_months),
+            local_min_wage=float(local_min_wage),
+            training_cost=float(training_cost),
+            service_months=float(service_months),
+            service_remaining_months=float(service_remaining_months),
+            deposit_amount=float(deposit_amount),
+            min_wage_months=float(min_wage_months),
         )
     except (ValueError, TypeError) as e:
         return {"error": str(e), "scenarios": SCENARIOS}
@@ -261,22 +290,27 @@ TOOL_SCHEMAS: list[dict] = [
         "function": {
             "name": "calc_compensation",
             "description": "计算经济补偿金（N）、赔偿金（2N）、N+1，以及专项索赔：未签合同二倍工资、"
-                           "未休年假折算、加班费、工伤一次性伤残补助金。"
+                           "未休年假折算、加班费、工伤一次性伤残补助金、违法试用期、欠薪本金、"
+                           "竞业限制补偿、服务期违约金、押金返还、最低工资差额。"
                            "涉及具体金额时必须调用，不要口算。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "monthly_wage": {"type": "number", "description": "离职前 12 个月平均月薪（元）；也是未签合同/年假/工伤的本人工资基数"},
+                    "monthly_wage": {"type": "number", "description": "离职前 12 个月平均月薪（元）；也是未签合同/年假/工伤的本人工资基数。押金返还/服务期违约金场景可省略"},
                     "work_years": {"type": "number", "description": "在本单位工作年限（年，可带小数如 3.5），仅解除/终止类使用"},
                     "scenario": {
                         "type": "string",
                         "enum": list(SCENARIOS),
                         "description": "解除/终止类：illegal=违法解除(2N)；negotiate=协商(N)；"
                                        "layoff=经济性裁员(N)；maternity=女职工三期违法解除(2N)；"
+                                       "medical=医疗期满(N，未提前通知+1)；"
                                        "incompetent/objective=不能胜任/客观变化(N，可加代通知金)；"
                                        "probation_fail/serious_violation=合法解除无补偿。专项类："
                                        "double_wage=未签合同二倍工资；annual_leave=未休年假；"
-                                       "overtime=加班费；work_injury=工伤伤残补助金",
+                                       "overtime=加班费；work_injury=工伤伤残补助金；"
+                                       "probation_compensation=违法试用期；wage_arrears=欠薪本金；"
+                                       "non_compete_compensation=竞业补偿；service_period_penalty=服务期违约金；"
+                                       "refund=押金返还；minimum_wage=最低工资差额",
                     },
                     "local_avg_wage": {
                         "type": "number",
@@ -284,7 +318,7 @@ TOOL_SCHEMAS: list[dict] = [
                     },
                     "advance_notice": {
                         "type": "boolean",
-                        "description": "单位是否未提前30日书面通知（不能胜任/客观变化类适用，触发+1代通知金）",
+                        "description": "单位是否未提前30日书面通知（不能胜任/客观变化/医疗期满适用，触发+1代通知金）",
                     },
                     "unsigned_months": {"type": "number", "description": "未签书面合同月数（double_wage 用，封顶 11）"},
                     "leave_days": {"type": "number", "description": "未休年假天数（annual_leave 用）"},
@@ -292,8 +326,22 @@ TOOL_SCHEMAS: list[dict] = [
                     "hrs_rest": {"type": "number", "description": "休息日加班小时数（overtime 用）"},
                     "hrs_legal": {"type": "number", "description": "法定节假日加班小时数（overtime 用）"},
                     "injury_grade": {"type": "integer", "description": "工伤伤残等级 1~10（work_injury 用）"},
+                    "contract_months": {"type": "number", "description": "合同期限月数（probation_compensation 用，固定期限必填）"},
+                    "unfixed_term": {"type": "boolean", "description": "是否无固定期限合同；为 true 时试用期上限 6 个月"},
+                    "probation_months": {"type": "number", "description": "约定试用期月数（probation_compensation 用）"},
+                    "probation_served_months": {"type": "number", "description": "实际履行的试用期月数（probation_compensation 用）"},
+                    "regular_wage": {"type": "number", "description": "试用期满月工资（probation_compensation 用）"},
+                    "unpaid_amount": {"type": "number", "description": "欠付工资本金（wage_arrears 用，优先于月数）"},
+                    "unpaid_months": {"type": "number", "description": "欠付工资月数（wage_arrears 用）"},
+                    "non_compete_months": {"type": "number", "description": "竞业限制补偿月数（non_compete_compensation 用）"},
+                    "local_min_wage": {"type": "number", "description": "当地最低工资标准（竞业补偿下限/最低工资差额用）"},
+                    "training_cost": {"type": "number", "description": "专项培训费用（service_period_penalty 用）"},
+                    "service_months": {"type": "number", "description": "服务期总月数（service_period_penalty 用）"},
+                    "service_remaining_months": {"type": "number", "description": "尚未履行的服务期月数（service_period_penalty 用）"},
+                    "deposit_amount": {"type": "number", "description": "押金/保证金/扣押财物金额（refund 用）"},
+                    "min_wage_months": {"type": "number", "description": "低于最低工资的月数（minimum_wage 用）"},
                 },
-                "required": ["monthly_wage", "scenario"],
+                "required": ["scenario"],
             },
         },
     },

@@ -11,8 +11,9 @@ load_dotenv(ROOT / ".env")
 DATA_RAW = ROOT / "data" / "raw"            # 原始法规 txt
 DATA_PROCESSED = ROOT / "data" / "processed"  # 切分后的 chunks / 向量 / BM25
 AUDIT_DIR = ROOT / "data" / "audit"          # Agent 运行审计（只记元数据，不存原文）
+CASES_DIR = ROOT / "data" / "cases"          # 案件档案 SQLite（续办 / 版本化）
 EVAL_DIR = ROOT / "eval"
-for _d in (DATA_RAW, DATA_PROCESSED, AUDIT_DIR, EVAL_DIR):
+for _d in (DATA_RAW, DATA_PROCESSED, AUDIT_DIR, CASES_DIR, EVAL_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 # ---- 生成模型 ----

@@ -1,0 +1,167 @@
+"""案件工作台 API：分析 → 落库 → 续办 → 生成文书 → 版本回溯。
+
+路由
+----
+POST   /api/cases/analyze                       分析叙述并落库（带 case_id 即续办）
+GET    /api/cases                               案件列表（摘要）
+GET    /api/cases/{case_id}                     读取完整案件
+DELETE /api/cases/{case_id}                     彻底删除（含历史版本）
+GET    /api/cases/{case_id}/versions            版本列表
+POST   /api/cases/{case_id}/rollback/{version}  回滚（追加新版本，不删历史）
+POST   /api/cases/{case_id}/documents           生成并挂载文书
+
+设计约束
+--------
+- 续办以已有案件事实为底，本次传入的事实覆盖旧值，焦点沿用原案件；
+- 金额与法条仍只由 case_analysis / documents 产生，API 不做任何推断或加法；
+- 落库失败不影响分析结果返回，保证用户至少拿到本次结论。
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from src import case_store
+from src.case_analysis import analyze_case
+from src.case_model import Case
+from src.documents import attach, build_document
+
+router = APIRouter(prefix="/api/cases", tags=["cases"])
+
+
+class AnalyzeRequest(BaseModel):
+    text: str = ""
+    case_id: str = ""
+    facts: dict[str, Any] = {}
+    evidence: dict[str, str] = {}
+    region: str = ""
+    use_llm: bool = True
+    max_issues: int = 5
+    save: bool = True
+
+
+class DocumentRequest(BaseModel):
+    doc_type: str = "arbitration_application"
+    as_of: date | None = None
+
+
+def _load_or_404(case_id: str) -> Case:
+    case = case_store.load(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail=f"案件不存在：{case_id}")
+    return case
+
+
+def _apply_continuation(existing: Case, fresh: Case) -> Case:
+    """续办时把新分析结果并回原案件：沿用身份信息、文书与审计历史。"""
+    fresh.case_id = existing.case_id
+    fresh.title = existing.title or fresh.title
+    fresh.created_at = existing.created_at
+    fresh.parties = list(existing.parties)
+    fresh.events = list(existing.events)
+    fresh.documents = list(existing.documents)
+    fresh.notes = existing.notes
+    fresh.audit = list(existing.audit) + list(fresh.audit)
+    if not (fresh.jurisdiction.chosen or fresh.jurisdiction.region):
+        fresh.jurisdiction = existing.jurisdiction
+    fresh.status = "documented" if fresh.documents else "analyzed"
+    return fresh
+
+
+@router.post("/analyze")
+def analyze(req: AnalyzeRequest) -> dict[str, Any]:
+    """分析案件叙述。带 case_id 时在已有案件上续办，事实合并、焦点沿用。"""
+    if not req.text.strip() and not req.facts and not req.case_id:
+        raise HTTPException(status_code=400, detail="请提供案件叙述、事实字段或 case_id")
+
+    existing = _load_or_404(req.case_id) if req.case_id else None
+
+    # 已有事实保留原 provenance（Fact 对象），本次传入的普通值覆盖同名事实
+    merged: dict[str, Any] = dict(existing.facts) if existing else {}
+    merged.update(req.facts)
+
+    result = analyze_case(
+        req.text,
+        facts=merged,
+        evidence=req.evidence,
+        region=req.region or (existing.region if existing else ""),
+        use_llm=req.use_llm,
+        max_issues=req.max_issues,
+        issue_keys=[i.key for i in existing.issues] if existing else None,
+    )
+    if existing:
+        _apply_continuation(existing, result.case)
+
+    payload = result.to_dict()
+    payload["saved"] = None
+    if req.save:
+        payload["saved"] = case_store.save(
+            result.case, action="continue" if existing else "analyze"
+        )
+    return payload
+
+
+@router.get("")
+def list_cases(limit: int = 20, status: str = "", query: str = "") -> dict[str, Any]:
+    return {"cases": case_store.list_cases(limit=limit, status=status, query=query)}
+
+
+@router.get("/{case_id}")
+def get_case(case_id: str) -> dict[str, Any]:
+    case = _load_or_404(case_id)
+    return {"case": case.to_dict(), "summary": case.summary()}
+
+
+@router.delete("/{case_id}")
+def delete_case(case_id: str) -> dict[str, Any]:
+    if not case_store.delete(case_id):
+        raise HTTPException(status_code=404, detail=f"案件不存在：{case_id}")
+    return {"deleted": case_id}
+
+
+@router.get("/{case_id}/versions")
+def list_versions(case_id: str) -> dict[str, Any]:
+    _load_or_404(case_id)
+    return {"versions": case_store.versions(case_id)}
+
+
+@router.post("/{case_id}/rollback/{version}")
+def rollback(case_id: str, version: int) -> dict[str, Any]:
+    _load_or_404(case_id)
+    try:
+        case = case_store.rollback(case_id, version)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=e.args[0] if e.args else "版本不存在")
+    return {"case": case.to_dict(), "version": case_store.versions(case_id)[0]["version"]}
+
+
+@router.post("/{case_id}/documents")
+def create_document(case_id: str, req: DocumentRequest) -> dict[str, Any]:
+    """生成文书、挂到案件上并落库。金额只来自案件里的 Amount。"""
+    case = _load_or_404(case_id)
+    try:
+        document = build_document(case, req.doc_type, as_of=req.as_of)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    attach(case, document)
+    saved = case_store.save(case, action=f"document:{document.doc_type.value}")
+    return {"document": document.to_dict(), "saved": saved}
+
+
+if __name__ == "__main__":
+    # 冒烟：不带 LLM 也能走完 分析 → 落库 → 生成文书
+    demo = analyze(AnalyzeRequest(
+        text="我在公司干了5年，月薪8000，2025年1月1日被无理由辞退。",
+        facts={"employment_start": "2020-01-01", "termination_date": "2025-01-01",
+               "monthly_wage": 8000, "work_years": 5},
+        use_llm=False,
+    ))
+    print(json.dumps(demo["saved"], ensure_ascii=False))
+    cid = demo["case"]["case_id"]
+    print(json.dumps(create_document(cid, DocumentRequest())["saved"], ensure_ascii=False))
+    delete_case(cid)

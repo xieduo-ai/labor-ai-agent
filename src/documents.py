@@ -1,0 +1,518 @@
+"""文书生成：把案件档案变成可直接使用的证据清单与仲裁申请书。
+
+原则
+----
+- 只用案件里已有的事实、焦点、要件、金额、法条；缺什么就写「待补充」，
+  不替用户编事实、编金额、编条文。
+- 金额一律取自 case.amounts（由 compensation 计算器产生），这里只负责排版。
+- 同一组互斥救济（如违法解除 2N 与协商解除 N）只列金额最高的一个，并在
+  「救济方案说明」里写出备选方案，避免把不能同时主张的金额相加。
+
+输出
+----
+Document.content 使用 Markdown，前端可直接渲染，也可一键导出为 Word/PDF。
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import date, datetime
+
+from src.case_model import (
+    ArticleRef,
+    Case,
+    Document,
+    DocumentStatus,
+    DocumentType,
+    Issue,
+)
+
+# ---------- 排版常量 ----------
+
+_KIND_LABELS = {
+    "document": "书证",
+    "record": "记录",
+    "witness": "证人证言",
+    "expert": "鉴定意见",
+    "electronic": "电子数据",
+}
+
+_STATUS_LABELS = {
+    "possessed": "已持有",
+    "missing": "待补充",
+    "disputed": "有争议",
+    "not_needed": "无需",
+}
+
+# 合并同一证据在多处出现时的状态：已持有 > 有争议 > 待补充 > 无需
+_STATUS_RANK = {"not_needed": 0, "missing": 1, "disputed": 2, "possessed": 3}
+
+_ISSUE_STATUS_LABELS = {
+    "supported": "要件基本满足",
+    "partial": "部分要件满足",
+    "candidate": "待核对",
+    "unsupported": "要件不足",
+    "excluded": "不适用",
+}
+
+_KIND_SUGGESTIONS = {
+    "document": "向单位或劳动行政部门调取原件",
+    "record": "导出工资流水、考勤或社保缴费记录",
+    "electronic": "保留原始载体，必要时做证据保全",
+    "witness": "提前联系证人并确认能否出庭",
+    "expert": "依法申请鉴定并取得鉴定意见书",
+}
+
+
+# ---------- 小工具 ----------
+
+def _enum_value(value) -> str:
+    return value.value if hasattr(value, "value") else str(value)
+
+
+def _fmt_money(value: float | int | None) -> str:
+    if value is None:
+        return "（待核算）"
+    v = float(value)
+    return f"{v:,.0f}" if v.is_integer() else f"{v:,.2f}"
+
+
+def _fmt_num(value: float | int | None) -> str:
+    if value is None:
+        return "（待补充）"
+    v = float(value)
+    return f"{v:g}"
+
+
+def _fmt_date(value) -> str:
+    """案件里可能是 date 对象，也可能是落库后读回的 ISO 字符串。"""
+    if isinstance(value, (date, datetime)):
+        return f"{value.year}年{value.month}月{value.day}日"
+    s = str(value or "").strip()
+    m = re.match(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:
+        return f"{int(m.group(1))}年{int(m.group(2))}月{int(m.group(3))}日"
+    return s or "（待补充）"
+
+
+def _cell(text: str) -> str:
+    """表格单元格里不能出现竖线和换行。"""
+    return re.sub(r"\s+", " ", str(text or "")).replace("|", "／").strip()
+
+
+def _article_text(ref: ArticleRef) -> str:
+    return f"《{ref.law}》{ref.article}"
+
+
+def _dedupe_articles(refs) -> list[ArticleRef]:
+    seen: set[tuple[str, str]] = set()
+    out: list[ArticleRef] = []
+    for ref in refs:
+        key = (ref.law, ref.article)
+        if key not in seen:
+            seen.add(key)
+            out.append(ref)
+    return out
+
+
+def _group_articles(refs) -> list[str]:
+    """同一个法律的条号合并成一行，顺序按首次出现。"""
+    order: list[str] = []
+    bucket: dict[str, list[str]] = {}
+    for ref in refs:
+        if ref.law not in bucket:
+            bucket[ref.law] = []
+            order.append(ref.law)
+        if ref.article not in bucket[ref.law]:
+            bucket[ref.law].append(ref.article)
+    return [f"《{law}》{'、'.join(bucket[law])}" for law in order]
+
+
+def _fact_value(case: Case, key: str):
+    fact = case.facts.get(key)
+    return fact.value if fact is not None and fact.value not in (None, "") else None
+
+
+def _party(case: Case, role: str):
+    return next((p for p in case.parties if _enum_value(p.role) == role), None)
+
+
+def _next_version(case: Case, doc_type: DocumentType) -> int:
+    versions = [d.version for d in case.documents if d.doc_type == doc_type]
+    return max(versions, default=0) + 1
+
+
+def _issue_amount(case: Case, issue: Issue):
+    return next((a for a in case.amounts if a.amount_id in issue.amount_ids), None)
+
+
+# ---------- 证据归并 ----------
+
+def _collect_evidence(case: Case) -> list[dict]:
+    """跨焦点合并同一份证据，并记下它能证明哪些要件、服务于哪些焦点。"""
+    merged: dict[str, dict] = {}
+    for issue in case.issues:
+        for ev in issue.evidence:
+            item = merged.setdefault(ev.key, {
+                "key": ev.key,
+                "label": ev.label,
+                "kind": ev.kind,
+                "status": _enum_value(ev.status),
+                "proves": [],
+                "issues": [],
+                "note": ev.note,
+            })
+            for element_key in ev.proves:
+                for el in issue.elements:
+                    if el.key == element_key and el.label not in item["proves"]:
+                        item["proves"].append(el.label)
+            if issue.label not in item["issues"]:
+                item["issues"].append(issue.label)
+            if _STATUS_RANK.get(_enum_value(ev.status), 0) > _STATUS_RANK.get(item["status"], 0):
+                item["status"] = _enum_value(ev.status)
+            if not item["note"] and ev.note:
+                item["note"] = ev.note
+    return list(merged.values())
+
+
+# ---------- 证据清单 ----------
+
+def build_evidence_list(case: Case, *, as_of: date | None = None) -> Document:
+    today = as_of or date.today()
+    items = _collect_evidence(case)
+    held = [it for it in items if it["status"] == "possessed"]
+    missing = [it for it in items if it["status"] == "missing"]
+    disputed = [it for it in items if it["status"] == "disputed"]
+
+    lines = [
+        "# 证据清单",
+        "",
+        f"- 案件：{case.title or case.case_id}",
+        "- 举证方：申请人",
+        f"- 生成日期：{_fmt_date(today)}",
+        f"- 证据总数：{len(items)} 项（已持有 {len(held)} 项，待补充 {len(missing)} 项"
+        + (f"，有争议 {len(disputed)} 项" if disputed else "")
+        + "）",
+        "",
+    ]
+
+    if items:
+        lines += [
+            "## 证据目录",
+            "",
+            "| 序号 | 证据名称 | 类型 | 证明对象 | 关联焦点 | 状态 | 备注 |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for idx, it in enumerate(items, 1):
+            lines.append(
+                f"| {idx} | {_cell(it['label'])} | {_KIND_LABELS.get(it['kind'], it['kind'])} "
+                f"| {_cell('、'.join(it['proves']) or '—')} "
+                f"| {_cell('、'.join(it['issues']))} "
+                f"| {_STATUS_LABELS.get(it['status'], it['status'])} "
+                f"| {_cell(it['note'] or '—')} |"
+            )
+        lines.append("")
+    else:
+        lines += ["尚未从争议焦点中识别出证据需求，请先完成案件分析。", ""]
+
+    if missing:
+        lines += [
+            "## 需补充的证据",
+            "",
+            "| 序号 | 证据名称 | 类型 | 证明对象 | 取证建议 |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for idx, it in enumerate(missing, 1):
+            suggestion = it["note"] or _KIND_SUGGESTIONS.get(it["kind"], "向相关单位调取")
+            lines.append(
+                f"| {idx} | {_cell(it['label'])} | {_KIND_LABELS.get(it['kind'], it['kind'])} "
+                f"| {_cell('、'.join(it['proves']) or '—')} | {_cell(suggestion)} |"
+            )
+        lines.append("")
+
+    lines += [
+        "> 说明：证据状态由案件分析产生；「待补充」仅表示尚未确认持有，"
+        "不代表无法取得。提交时请按仲裁委要求准备原件与复印件。",
+    ]
+
+    return Document(
+        document_id=f"doc_{uuid.uuid4().hex[:8]}",
+        doc_type=DocumentType.EVIDENCE_LIST,
+        title=f"证据清单｜{case.title or case.case_id}",
+        content="\n".join(lines),
+        citations=[],
+        version=_next_version(case, DocumentType.EVIDENCE_LIST),
+        status=DocumentStatus.DRAFT,
+        created_at=datetime.now(),
+        notes=f"共 {len(items)} 项证据，已持有 {len(held)} 项，待补充 {len(missing)} 项。",
+    )
+
+
+# ---------- 仲裁申请书 ----------
+
+def _select_claims(case: Case) -> tuple[list[Issue], list[Issue]]:
+    """返回（请求事项、被排除的互斥备选）。
+
+    互斥组内按金额从高到低选一个；金额相同则保留在案件中靠前的焦点。
+    程序性焦点（时效、管辖）不写入请求事项。
+    """
+    eligible = [
+        i for i in case.issues
+        if i.claim_type != "procedure" and _enum_value(i.status) in ("supported", "partial")
+    ]
+    chosen_ids = {id(i) for i in eligible if not i.alternative_group}
+    groups: dict[str, list[Issue]] = {}
+    for issue in eligible:
+        if issue.alternative_group:
+            groups.setdefault(issue.alternative_group, []).append(issue)
+
+    for items in groups.values():
+        def amount_of(item: Issue) -> float:
+            amount = _issue_amount(case, item)
+            return float(amount.result) if amount and amount.result is not None else -1.0
+
+        best = max(items, key=amount_of)  # 并列时 max 返回先出现者
+        chosen_ids.add(id(best))
+
+    claims = [i for i in case.issues if id(i) in chosen_ids]
+    excluded = [i for i in eligible if id(i) not in chosen_ids]
+    return claims, excluded
+
+
+def _party_lines(case: Case) -> list[str]:
+    applicant = _party(case, "employee")
+    respondent = _party(case, "employer")
+
+    def lines_for(party, *, personal: bool) -> list[str]:
+        if personal:
+            labels = ("姓名：", "身份证号：", "住址：", "联系电话：")
+        else:
+            labels = ("名称：", "统一社会信用代码：", "地址：", "联系电话：")
+        values = [
+            party.name if party else "",
+            party.credit_code if party else "",
+            party.address if party else "",
+            party.contact if party else "",
+        ]
+        return [f"{label}{value or '（待补充）'}" for label, value in zip(labels, values)]
+
+    return [
+        "## 申请人",
+        *lines_for(applicant, personal=True),
+        "",
+        "## 被申请人",
+        *lines_for(respondent, personal=False),
+        "",
+    ]
+
+
+def _narrative(case: Case) -> list[str]:
+    """只拼接已有事实，缺的写「待补充」，不补默认值。"""
+    start = _fact_value(case, "employment_start")
+    end = _fact_value(case, "termination_date")
+    position = _fact_value(case, "position")
+    contract = _fact_value(case, "written_contract")
+    wage = _fact_value(case, "monthly_wage")
+    years = _fact_value(case, "work_years")
+    reason = _fact_value(case, "termination_reason")
+
+    paras: list[str] = []
+    if start:
+        s = f"申请人与被申请人于{_fmt_date(start)}建立劳动关系"
+        if position:
+            s += f"，在{position}岗位工作"
+        if contract is True:
+            s += "，双方签订了书面劳动合同"
+        elif contract is False:
+            s += "，双方未签订书面劳动合同"
+        paras.append(s + "。")
+    else:
+        paras.append("申请人与被申请人建立劳动关系（入职日期待补充）。")
+
+    if wage:
+        s = f"申请人离职前月工资为{_fmt_money(wage)}元"
+        if years:
+            s += f"，在被申请人处工作{_fmt_num(years)}年"
+        paras.append(s + "。")
+    elif years:
+        paras.append(f"申请人在被申请人处工作{_fmt_num(years)}年（工资标准待补充）。")
+
+    if end:
+        if reason:
+            paras.append(f"{_fmt_date(end)}，被申请人以“{reason}”为由解除劳动合同。")
+        else:
+            paras.append(f"{_fmt_date(end)}，双方劳动关系解除或终止。")
+    elif reason:
+        paras.append(f"被申请人以“{reason}”为由解除劳动合同（解除日期待补充）。")
+
+    if case.dispute_summary:
+        paras.append(case.dispute_summary.strip())
+    return paras
+
+
+def _issue_section(case: Case, issue: Issue) -> list[str]:
+    amount = _issue_amount(case, issue)
+    lines = [f"### {issue.label}", ""]
+    lines.append(f"- 认定状态：{_ISSUE_STATUS_LABELS.get(_enum_value(issue.status), '待核对')}")
+    required = [el for el in issue.elements if el.required]
+    if required:
+        lines.append("- 要件事实：")
+        for el in required:
+            lines.append(f"  - {el.label}：{el.finding or '待补充'}")
+    basis = _group_articles(issue.articles)
+    if basis:
+        lines.append(f"- 法律依据：{'；'.join(basis)}")
+    if amount and amount.result is not None:
+        lines.append(f"- 计算：{amount.formula or amount.label}，金额 {_fmt_money(amount.result)} 元")
+    if issue.conclusion:
+        lines.append(f"- 结论：{issue.conclusion}")
+    lines.append("")
+    return lines
+
+
+def build_arbitration_application(case: Case, *, as_of: date | None = None) -> Document:
+    today = as_of or date.today()
+    claims, excluded = _select_claims(case)
+    evidence = _collect_evidence(case)
+    missing_evidence = [it for it in evidence if it["status"] == "missing"]
+
+    lines = ["# 劳动人事争议仲裁申请书", ""]
+
+    # 当事人
+    lines += _party_lines(case)
+
+    # 仲裁请求
+    lines += ["## 仲裁请求", ""]
+    if not claims:
+        lines += ["（尚未形成可主张的请求，请补充事实或先完成案件分析。）", ""]
+    else:
+        total = 0.0
+        counted = 0
+        for idx, issue in enumerate(claims, 1):
+            amount = _issue_amount(case, issue)
+            if amount and amount.result is not None:
+                total += float(amount.result)
+                counted += 1
+                lines.append(
+                    f"{idx}. 请求裁决被申请人支付{amount.label}人民币"
+                    f"{_fmt_money(amount.result)}元。"
+                )
+            else:
+                lines.append(f"{idx}. 请求裁决被申请人依法支付{issue.label}（金额待补充核算）。")
+        if counted >= 2:
+            lines += ["", f"以上第 1 至第 {len(claims)} 项中可量化金额合计人民币{_fmt_money(total)}元。"]
+        lines.append("")
+
+    # 事实与理由
+    lines += ["## 事实与理由", ""]
+    for para in _narrative(case):
+        lines += [para, ""]
+    if claims:
+        for issue in claims:
+            lines += _issue_section(case, issue)
+
+    # 法律依据
+    citations = _dedupe_articles(
+        [ref for issue in claims for ref in issue.articles]
+        + [ref for issue in claims for amount in [_issue_amount(case, issue)] if amount for ref in amount.articles]
+    )
+    lines += ["## 法律依据", ""]
+    if citations:
+        lines += [f"- {line}" for line in _group_articles(citations)]
+    else:
+        lines.append("- （待补充）")
+    lines.append("")
+
+    # 证据
+    lines += ["## 证据", ""]
+    if evidence:
+        lines.append(
+            f"随附《证据清单》，共 {len(evidence)} 项，其中已持有 "
+            f"{sum(1 for it in evidence if it['status'] == 'possessed')} 项、"
+            f"待补充 {len(missing_evidence)} 项。"
+        )
+    else:
+        lines.append("证据材料待补充。")
+    lines.append("")
+
+    # 管辖
+    lines += ["## 管辖", ""]
+    jurisdiction = case.jurisdiction
+    place = jurisdiction.chosen or jurisdiction.region or case.region
+    if place:
+        lines.append(
+            f"本案由{place}劳动人事争议仲裁委员会管辖"
+            "（劳动争议由劳动合同履行地或用人单位所在地仲裁委管辖）。"
+        )
+    else:
+        lines.append("本案由劳动合同履行地或用人单位所在地劳动人事争议仲裁委员会管辖（具体仲裁委待补充）。")
+    lines.append("")
+
+    # 互斥救济说明
+    if excluded:
+        lines += ["## 救济方案说明", ""]
+        lines.append(
+            "下列焦点与申请书所列请求属于同一组解除/终止救济，只能择一主张、金额不能相加；"
+            "本申请书已按金额较高者列明，备选方案如下："
+        )
+        for issue in excluded:
+            amount = _issue_amount(case, issue)
+            if amount and amount.result is not None:
+                lines.append(f"- {issue.label}：{_fmt_money(amount.result)} 元（备选，未列入请求）")
+            else:
+                lines.append(f"- {issue.label}（备选，金额待核算，未列入请求）")
+        lines.append("")
+
+    # 落款
+    lines += [
+        "## 落款",
+        "",
+        "申请人（签名）：",
+        "",
+        f"日期：{_fmt_date(today)}",
+    ]
+
+    notes = ""
+    if excluded:
+        notes = "互斥救济已择一列明：" + "、".join(i.label for i in excluded) + "未列入请求。"
+
+    return Document(
+        document_id=f"doc_{uuid.uuid4().hex[:8]}",
+        doc_type=DocumentType.ARBITRATION_APPLICATION,
+        title=f"劳动人事争议仲裁申请书｜{case.title or case.case_id}",
+        content="\n".join(lines),
+        citations=citations,
+        version=_next_version(case, DocumentType.ARBITRATION_APPLICATION),
+        status=DocumentStatus.DRAFT,
+        created_at=datetime.now(),
+        notes=notes,
+    )
+
+
+# ---------- 对外入口 ----------
+
+def build_document(
+    case: Case,
+    doc_type: DocumentType | str,
+    *,
+    as_of: date | None = None,
+) -> Document:
+    """按类型生成文书；暂不支持的类型直接报错，不返回半成品。"""
+    try:
+        dt = doc_type if isinstance(doc_type, DocumentType) else DocumentType(doc_type)
+    except ValueError as e:
+        raise ValueError(f"未知文书类型：{doc_type}") from e
+    if dt == DocumentType.EVIDENCE_LIST:
+        return build_evidence_list(case, as_of=as_of)
+    if dt == DocumentType.ARBITRATION_APPLICATION:
+        return build_arbitration_application(case, as_of=as_of)
+    raise ValueError(f"暂不支持的文书类型：{dt.value}")
+
+
+def attach(case: Case, document: Document) -> Document:
+    """把文书挂到案件上；案件状态推进到 documented。"""
+    case.documents.append(document)
+    if case.status in ("draft", "analyzed"):
+        case.status = "documented"
+    case.touch()
+    return document

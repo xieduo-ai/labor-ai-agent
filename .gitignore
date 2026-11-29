@@ -7,6 +7,11 @@ __pycache__/
 eval/retrieval_result.csv
 eval/multi_intent_result.csv
 data/audit/
+data/cases/
+
+# 宣传片/文档生成物：脚本入库，图片、视频、草稿等产物忽略
+output/*
+!output/*.py
 .streamlit/secrets.toml
 .DS_Store
 

@@ -15,6 +15,10 @@
     POST /api/agent/stream Agent 工具循环（SSE：工具调用过程 + 逐字回答）
     POST /api/agent/run    Agent 非流式版本（脚本调用用）
     POST /api/transcribe   语音录音转文字（服务端 ASR，返回 JSON）
+    POST /api/cases/analyze 案件分析并落库（带 case_id 续办）
+    GET  /api/cases        案件列表；/{case_id} 详情；/versions 版本
+    POST /api/cases/{case_id}/rollback/{version} 版本回滚
+    POST /api/cases/{case_id}/documents 生成证据清单/仲裁申请书
 """
 import io
 import os
@@ -36,13 +40,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from api.agent import router as agent_router
+from api.cases import router as cases_router
 from api.review_stream import stream_review, stream_vision_review
 from src.compensation import calc_compensation
 from src.qa import answer
 from src.domain_guard import classify, out_of_domain_reply
 
-app = FastAPI(title="用工合规 AI Agent API", version="2.2.0")
+app = FastAPI(title="用工合规 AI Agent API", version="2.3.0")
 app.include_router(agent_router)
+app.include_router(cases_router)
 
 # 前端与后端分属两个域名（如 Railway 上两个服务），比赛期间先放开，上线后收紧到具体域名
 app.add_middleware(
@@ -81,7 +87,7 @@ class ReviewTextRequest(BaseModel):
 
 
 class CalcRequest(BaseModel):
-    monthly_wage: float
+    monthly_wage: float = 0.0
     work_years: float = 0.0
     scenario: str = "illegal"
     local_avg_wage: float | None = None
@@ -93,6 +99,21 @@ class CalcRequest(BaseModel):
     hrs_rest: float = 0.0
     hrs_legal: float = 0.0
     injury_grade: int = 10
+    # 试用期 / 欠薪 / 竞业 / 服务期 / 押金 / 最低工资
+    contract_months: float = 0.0
+    unfixed_term: bool = False
+    probation_months: float = 0.0
+    probation_served_months: float | None = None
+    regular_wage: float | None = None
+    unpaid_amount: float = 0.0
+    unpaid_months: float = 0.0
+    non_compete_months: float = 1.0
+    local_min_wage: float = 0.0
+    training_cost: float = 0.0
+    service_months: float = 0.0
+    service_remaining_months: float = 0.0
+    deposit_amount: float = 0.0
+    min_wage_months: float = 1.0
 
 
 # ---------- 工具 ----------
@@ -179,6 +200,20 @@ def calc(req: CalcRequest):
             hrs_rest=req.hrs_rest,
             hrs_legal=req.hrs_legal,
             injury_grade=req.injury_grade,
+            contract_months=req.contract_months,
+            unfixed_term=req.unfixed_term,
+            probation_months=req.probation_months,
+            probation_served_months=req.probation_served_months,
+            regular_wage=req.regular_wage,
+            unpaid_amount=req.unpaid_amount,
+            unpaid_months=req.unpaid_months,
+            non_compete_months=req.non_compete_months,
+            local_min_wage=req.local_min_wage,
+            training_cost=req.training_cost,
+            service_months=req.service_months,
+            service_remaining_months=req.service_remaining_months,
+            deposit_amount=req.deposit_amount,
+            min_wage_months=req.min_wage_months,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
