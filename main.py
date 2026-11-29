@@ -17,6 +17,7 @@
     POST /api/transcribe   语音录音转文字（服务端 ASR，返回 JSON）
     POST /api/cases/analyze 案件分析并落库（带 case_id 续办）
     GET  /api/cases        案件列表；/{case_id} 详情；/versions 版本
+    GET  /api/cases/{case_id}/strategy 主张组合 + 风险评分 + 可主张区间（只读）
     POST /api/cases/{case_id}/rollback/{version} 版本回滚
     POST /api/cases/{case_id}/evidence  更新证据状态并重算
     POST /api/cases/{case_id}/documents 生成证据清单/仲裁申请书/被迫解除通知/催告函

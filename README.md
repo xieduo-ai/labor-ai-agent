@@ -81,6 +81,7 @@ eval/test_case_store.py    落库、版本、回滚、续办（不调模型）
 eval/test_documents.py     证据清单与仲裁申请书（不调模型）
 eval/test_cases_api.py     /api/cases 全链路（不调模型）
 eval/test_case_core.py     时间线、医疗期、24 焦点全量覆盖、4 类文书（不调模型）
+eval/test_strategy.py      主张组合、互斥择一、风险评分、可主张区间（不调模型）
 eval/test_compensation_scenarios.py 19 个计算场景的边界与报错（不调模型）
 eval/run_eval.py           检索前 5 条命中任一 gold 即算召回，输出 Recall@5 + 明细 CSV
 data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.md
@@ -234,6 +235,17 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 
 两者都不编事实、不编金额：金额取自案件里的 `Amount`，法条取自焦点的闭集引用，缺什么写「待补充」。
 
+### 主张组合与风险评分
+
+`src/strategy.py` 在案件档案之上做只读汇总，不产生任何新金额：
+
+- **主张组合**：同一组互斥救济（如违法解除 2N 与协商解除 N）只把金额较高者放进主方案，其余列为备选；主方案与备选分别合计、不相加；
+- **可主张区间**：下限只统计要件完整的焦点，上限为主方案合计，说明里写明差额来自哪些待补事实的焦点——这是「材料能撑住多少」，不是胜诉率预测；
+- **风险评分（0-100）**：要件缺口、证据缺口、时效紧迫、金额未算出、焦点自身风险分别计分并给出明细；时效过期直接记 40 分；
+- **下一步动作**：由风险因素生成，时效类动作置顶，最多 5 条。
+
+接口 `GET /api/cases/{case_id}/strategy` 只读，不落库、不产生新版本。
+
 ### 持久化与续办
 
 `src/case_store.py` 用 SQLite 落 `Case.to_dict()`：`cases` 表只留最新版，`case_versions` 追加保留每一版快照；
@@ -247,6 +259,7 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 | POST | `/api/cases/analyze` | 分析并落库；带 `case_id` 即续办 |
 | GET | `/api/cases` | 案件列表（摘要，支持 `status` / `query`） |
 | GET | `/api/cases/{case_id}` | 完整案件 + 摘要 |
+| GET | `/api/cases/{case_id}/strategy` | 主张组合 + 风险评分 + 可主张区间（只读） |
 | DELETE | `/api/cases/{case_id}` | 彻底删除（含历史版本） |
 | GET | `/api/cases/{case_id}/versions` | 版本列表 |
 | POST | `/api/cases/{case_id}/rollback/{version}` | 回滚（追加新版本） |
@@ -274,6 +287,7 @@ src/case_model.py   案件聚合根：事实（含出处）、焦点、要件、
 src/case_analysis.py 事实抽取（正则 + 模型）→ 焦点实例化 → 期限/金额 → 缺口与追问
 src/case_store.py   案件落库与版本快照（SQLite，本地 data/cases/）
 src/documents.py    证据清单与结构化仲裁申请书（金额/法条只取自案件档案）
+src/strategy.py     主张组合、互斥择一、风险评分与可主张区间（只读汇总）
 src/tools.py       Agent 工具实现 + function calling schema（登记执行计划 / 查法条 / 审合同 / 算赔偿 / 写仲裁申请书）
    ▼
 app.py             Streamlit 界面（评测复现用）
@@ -322,6 +336,7 @@ python eval/test_case_store.py
 python eval/test_documents.py
 python eval/test_cases_api.py
 python eval/test_case_core.py
+python eval/test_strategy.py
 python eval/test_compensation_scenarios.py
 ```
 

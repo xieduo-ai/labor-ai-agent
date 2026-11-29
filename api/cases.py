@@ -30,6 +30,7 @@ from src import case_store
 from src.case_analysis import analyze_case
 from src.case_model import Case, Event, EvidenceStatus
 from src.documents import attach, build_document
+from src.strategy import build_strategy
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
 
@@ -132,6 +133,12 @@ def list_cases(limit: int = 20, status: str = "", query: str = "") -> dict[str, 
 def get_case(case_id: str) -> dict[str, Any]:
     case = _load_or_404(case_id)
     return {"case": case.to_dict(), "summary": case.summary()}
+
+
+@router.get("/{case_id}/strategy")
+def get_strategy(case_id: str) -> dict[str, Any]:
+    """主张组合 + 风险评分 + 可主张区间；只读，不落库、不改版本。"""
+    return build_strategy(_load_or_404(case_id))
 
 
 @router.delete("/{case_id}")
