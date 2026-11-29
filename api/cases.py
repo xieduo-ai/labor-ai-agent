@@ -8,6 +8,7 @@ GET    /api/cases/{case_id}                     读取完整案件
 DELETE /api/cases/{case_id}                     彻底删除（含历史版本）
 GET    /api/cases/{case_id}/versions            版本列表
 POST   /api/cases/{case_id}/rollback/{version}  回滚（追加新版本，不删历史）
+POST   /api/cases/{case_id}/evidence            更新证据持有状态并重算要件
 POST   /api/cases/{case_id}/documents           生成并挂载文书
 
 设计约束
@@ -27,7 +28,7 @@ from pydantic import BaseModel
 
 from src import case_store
 from src.case_analysis import analyze_case
-from src.case_model import Case
+from src.case_model import Case, Event, EvidenceStatus
 from src.documents import attach, build_document
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
@@ -49,11 +50,28 @@ class DocumentRequest(BaseModel):
     as_of: date | None = None
 
 
+class EvidenceRequest(BaseModel):
+    evidence: dict[str, str] = {}
+
+
 def _load_or_404(case_id: str) -> Case:
     case = case_store.load(case_id)
     if case is None:
         raise HTTPException(status_code=404, detail=f"案件不存在：{case_id}")
     return case
+
+
+def _merge_events(fresh: list[Event], existing: list[Event]) -> list[Event]:
+    """合并时间线：同（标签, 日期）只保留一条，最后按日期排序。"""
+    merged = list(fresh)
+    seen = {(e.label, e.date) for e in merged}
+    for event in existing:
+        key = (event.label, event.date)
+        if key not in seen:
+            merged.append(event)
+            seen.add(key)
+    merged.sort(key=lambda e: (e.date or date.max))
+    return merged
 
 
 def _apply_continuation(existing: Case, fresh: Case) -> Case:
@@ -62,7 +80,7 @@ def _apply_continuation(existing: Case, fresh: Case) -> Case:
     fresh.title = existing.title or fresh.title
     fresh.created_at = existing.created_at
     fresh.parties = list(existing.parties)
-    fresh.events = list(existing.events)
+    fresh.events = _merge_events(fresh.events, existing.events)
     fresh.documents = list(existing.documents)
     fresh.notes = existing.notes
     fresh.audit = list(existing.audit) + list(fresh.audit)
@@ -137,6 +155,28 @@ def rollback(case_id: str, version: int) -> dict[str, Any]:
     except KeyError as e:
         raise HTTPException(status_code=404, detail=e.args[0] if e.args else "版本不存在")
     return {"case": case.to_dict(), "version": case_store.versions(case_id)[0]["version"]}
+
+
+@router.post("/{case_id}/evidence")
+def update_evidence(case_id: str, req: EvidenceRequest) -> dict[str, Any]:
+    """更新证据持有状态并重算要件；已登记的事实与金额一并刷新。"""
+    case = _load_or_404(case_id)
+    allowed = {s.value for s in EvidenceStatus}
+    unknown = {k: v for k, v in req.evidence.items() if v not in allowed}
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"未知证据状态：{unknown}")
+
+    merged = {ev.key: ev.status.value for issue in case.issues for ev in issue.evidence}
+    merged.update(req.evidence)
+
+    result = analyze_case(
+        "", facts=dict(case.facts), evidence=merged, region=case.region,
+        use_llm=False, issue_keys=[i.key for i in case.issues],
+    )
+    _apply_continuation(case, result.case)
+    payload = result.to_dict()
+    payload["saved"] = case_store.save(result.case, action="evidence")
+    return payload
 
 
 @router.post("/{case_id}/documents")

@@ -1,4 +1,4 @@
-"""文书生成：把案件档案变成可直接使用的证据清单与仲裁申请书。
+"""文书生成：把案件档案变成可直接使用的证据清单、仲裁申请书、被迫解除通知书与催告函。
 
 原则
 ----
@@ -26,6 +26,7 @@ from src.case_model import (
     DocumentType,
     Issue,
 )
+from src.issue_taxonomy import LCL
 
 # ---------- 排版常量 ----------
 
@@ -489,6 +490,130 @@ def build_arbitration_application(case: Case, *, as_of: date | None = None) -> D
     )
 
 
+def _respondent(case: Case) -> str:
+    party = _party(case, "employer")
+    return (party.name if party and party.name else "（用人单位名称待补充）")
+
+
+def build_forced_resignation_notice(case: Case, *, as_of: date | None = None) -> Document:
+    """被迫解除劳动合同通知书（《劳动合同法》第 38 条）。"""
+    today = as_of or date.today()
+    issue = case.get_issue("forced_resignation")
+    start = _fact_value(case, "employment_start")
+    end = _fact_value(case, "termination_date")
+    ground = _fact_value(case, "statutory_ground")
+
+    if isinstance(ground, str) and ground.strip():
+        ground_text = ground.strip()
+    elif ground is True:
+        ground_text = "存在《劳动合同法》第三十八条规定的情形（具体情形待补充）"
+    else:
+        ground_text = "贵单位存在未及时足额支付劳动报酬、未依法缴纳社会保险费等违法情形（具体情形待补充）"
+
+    when = f"自{_fmt_date(end)}起" if end else "自贵单位收到本通知书之日起"
+    lines = [
+        "# 被迫解除劳动合同通知书",
+        "",
+        f"致：{_respondent(case)}",
+        "",
+        f"本人于{_fmt_date(start)}入职贵单位。因{ground_text}，"
+        f"依据《中华人民共和国劳动合同法》第三十八条，本人{when}解除与贵单位的劳动合同。",
+        "",
+        "请贵单位依法办理以下事项：",
+        "",
+        "1. 支付经济补偿金（按《劳动合同法》第四十六条、第四十七条计算）；",
+        "2. 出具解除劳动合同证明，并在十五日内办理档案和社会保险关系转移手续；",
+        "3. 结清工资、加班费、未休年休假工资等应付款项。",
+        "",
+        "逾期未办理的，本人将向劳动人事争议仲裁委员会申请仲裁。",
+        "",
+        "通知人（签名）：",
+        "",
+        f"日期：{_fmt_date(today)}",
+    ]
+
+    citations = _dedupe_articles([
+        ArticleRef(LCL, "第三十八条"),
+        ArticleRef(LCL, "第四十六条"),
+        ArticleRef(LCL, "第四十七条"),
+        ArticleRef(LCL, "第五十条"),
+    ] + (list(issue.articles) if issue else []))
+
+    return Document(
+        document_id=f"doc_{uuid.uuid4().hex[:8]}",
+        doc_type=DocumentType.FORCED_RESIGNATION_NOTICE,
+        title=f"被迫解除劳动合同通知书｜{case.title or case.case_id}",
+        content="\n".join(lines),
+        citations=citations,
+        version=_next_version(case, DocumentType.FORCED_RESIGNATION_NOTICE),
+        status=DocumentStatus.DRAFT,
+        created_at=datetime.now(),
+        notes="模板文书：提交前请核对第 38 条具体情形、解除日期，并保留 EMS/邮件等送达凭证。",
+    )
+
+
+def build_demand_letter(case: Case, *, as_of: date | None = None) -> Document:
+    """催告函：把案件里已算出的款项整理成书面催告。"""
+    today = as_of or date.today()
+    claims, _excluded = _select_claims(case)
+
+    rows: list[str] = []
+    total = 0.0
+    for idx, issue in enumerate(claims, 1):
+        amount = _issue_amount(case, issue)
+        if amount and amount.result is not None:
+            total += float(amount.result)
+            rows.append(
+                f"| {idx} | {_cell(amount.label)} | {_fmt_money(amount.result)} "
+                f"| {_cell(amount.formula or '—')} |"
+            )
+
+    lines = [
+        "# 催告函",
+        "",
+        f"致：{_respondent(case)}",
+        "",
+        f"本人于{_fmt_date(_fact_value(case, 'employment_start'))}入职贵单位。"
+        "截至本函出具之日，贵单位尚有下列款项未支付：",
+        "",
+    ]
+    if rows:
+        lines += [
+            "| 序号 | 项目 | 金额（元） | 计算依据 |",
+            "| --- | --- | --- | --- |",
+            *rows,
+            "",
+            f"以上合计人民币{_fmt_money(total)}元。",
+        ]
+    else:
+        lines.append("（暂无可量化款项：请先补充月工资、工作年限等事实后重新计算。）")
+    lines += [
+        "",
+        "请于收到本函之日起三日内付清上述款项。逾期本人将依法申请劳动人事争议仲裁，"
+        "并就欠薪、社保等问题向劳动保障监察部门投诉。",
+        "",
+        "催告人（签名）：",
+        "",
+        f"日期：{_fmt_date(today)}",
+    ]
+
+    citations = _dedupe_articles([
+        ref for issue in claims for ref in issue.articles
+    ])
+
+    return Document(
+        document_id=f"doc_{uuid.uuid4().hex[:8]}",
+        doc_type=DocumentType.DEMAND_LETTER,
+        title=f"催告函｜{case.title or case.case_id}",
+        content="\n".join(lines),
+        citations=citations,
+        version=_next_version(case, DocumentType.DEMAND_LETTER),
+        status=DocumentStatus.DRAFT,
+        created_at=datetime.now(),
+        notes="模板文书：金额取自案件计算器结果；发出前请核对收款账户与送达方式。",
+    )
+
+
 # ---------- 对外入口 ----------
 
 def build_document(
@@ -506,6 +631,10 @@ def build_document(
         return build_evidence_list(case, as_of=as_of)
     if dt == DocumentType.ARBITRATION_APPLICATION:
         return build_arbitration_application(case, as_of=as_of)
+    if dt == DocumentType.FORCED_RESIGNATION_NOTICE:
+        return build_forced_resignation_notice(case, as_of=as_of)
+    if dt == DocumentType.DEMAND_LETTER:
+        return build_demand_letter(case, as_of=as_of)
     raise ValueError(f"暂不支持的文书类型：{dt.value}")
 
 

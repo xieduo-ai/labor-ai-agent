@@ -25,6 +25,7 @@ from fastapi import HTTPException  # noqa: E402
 from api.cases import (  # noqa: E402
     AnalyzeRequest,
     DocumentRequest,
+    EvidenceRequest,
     analyze,
     create_document,
     delete_case,
@@ -32,6 +33,7 @@ from api.cases import (  # noqa: E402
     list_cases,
     list_versions,
     rollback,
+    update_evidence,
 )
 
 _failed = 0
@@ -96,6 +98,9 @@ def main() -> int:
     check("illegal_termination" in checks, "焦点沿用原案件", str(checks))
     amounts = cont["case"]["amounts"]
     check(any(a["result"] == 90000 for a in amounts), "按新月薪重算为 90000", str(amounts))
+    events = cont["case"]["events"]
+    check(len(events) == len({(e["label"], e["date"]) for e in events}),
+          "续办后时间线不重复", str(events))
 
     print("\n[4] 生成文书")
     doc_payload = create_document(case_id, DocumentRequest(doc_type="arbitration_application"))
@@ -106,11 +111,23 @@ def main() -> int:
     check(len(after["documents"]) == 1 and after["status"] == "documented",
           "文书已挂载且状态为 documented")
 
+    print("\n[4.5] 更新证据状态")
+    ev = update_evidence(case_id, EvidenceRequest(evidence={"termination_notice": "possessed"}))
+    check(ev["saved"]["version"] == 4, "证据更新落库为 v4", str(ev["saved"]))
+    held = [
+        item["status"] for issue in ev["case"]["issues"] for item in issue["evidence"]
+        if item["key"] == "termination_notice"
+    ]
+    check(held and all(s == "possessed" for s in held), "证据状态已更新为已持有", str(held))
+    check(len(ev["case"]["documents"]) == 1, "更新证据不影响已生成文书")
+    expect_http(400, lambda: update_evidence(case_id, EvidenceRequest(evidence={"x": "bad"})),
+                "未知证据状态报 400")
+
     print("\n[5] 版本与回滚")
     vs = list_versions(case_id)["versions"]
-    check([v["version"] for v in vs] == [3, 2, 1], "版本列表新的在前", str(vs))
+    check([v["version"] for v in vs] == [4, 3, 2, 1], "版本列表新的在前", str(vs))
     back = rollback(case_id, 2)
-    check(back["version"] == 4, "回滚追加 v4")
+    check(back["version"] == 5, "回滚追加 v5")
     restored = get_case(case_id)["case"]
     check(restored["documents"] == [], "回到 v2 时没有文书")
     check(any(a["result"] == 90000 for a in restored["amounts"]), "回到 v2 的金额状态")
@@ -120,7 +137,7 @@ def main() -> int:
     expect_http(404, lambda: analyze(AnalyzeRequest(case_id="case_missing", text="x")),
                 "续办不存在的案件报 404")
     expect_http(404, lambda: get_case("case_missing"), "读取不存在案件报 404")
-    expect_http(400, lambda: create_document(case_id, DocumentRequest(doc_type="demand_letter")),
+    expect_http(400, lambda: create_document(case_id, DocumentRequest(doc_type="review_report")),
                 "不支持的文书类型报 400")
     expect_http(404, lambda: rollback(case_id, 99), "回滚不存在的版本报 404")
 

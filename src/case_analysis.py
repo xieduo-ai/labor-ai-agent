@@ -34,6 +34,7 @@ from src.case_model import (
     DeadlineStatus,
     Element,
     ElementStatus,
+    Event,
     Evidence,
     EvidenceStatus,
     Fact,
@@ -44,7 +45,7 @@ from src.case_model import (
     Provenance,
 )
 from src.compensation import calc_compensation
-from src.deadlines import RULES, compute
+from src.deadlines import RULES, compute, medical_period_months
 from src.fact_slots import extract_slots
 from src.issue_taxonomy import ARB, ISSUES, JI1, IssueSpec, match_issues
 from src.llm import chat
@@ -170,7 +171,7 @@ FACT_UNITS: dict[str, str] = {
     "unsigned_months": "月", "non_compete_months": "月", "min_wage_months": "月",
     "service_months": "月", "service_remaining_months": "月",
     "annual_leave_days": "天", "annual_leave_taken": "天", "maternity_leave_days": "天",
-    "leave_days": "天",
+    "leave_days": "天", "medical_period": "月",
     "overtime_normal_hours": "小时", "overtime_rest_hours": "小时", "overtime_legal_hours": "小时",
     "hrs_normal": "小时", "hrs_rest": "小时", "hrs_legal": "小时",
     "daily_hours": "小时", "weekly_hours": "小时",
@@ -191,6 +192,7 @@ YEAR_FACTS = {"work_years", "company_years", "total_work_years", "service_remain
 MONTH_FACTS = {
     "contract_months", "probation_months", "probation_served_months", "unsigned_months",
     "non_compete_months", "min_wage_months", "service_months", "service_remaining_months",
+    "medical_period",
 }
 DAY_FACTS = {"annual_leave_days", "annual_leave_taken", "maternity_leave_days", "leave_days"}
 HOUR_FACTS = {
@@ -531,7 +533,7 @@ def _merge_llm_facts(case: Case, text: str, raw: dict[str, dict], keys: list[str
         )
 
 
-def _derive_facts(case: Case) -> None:
+def _derive_facts(case: Case, needed_keys: set[str] | None = None) -> None:
     facts = case.facts
     # 日期折算工龄
     if not _has(facts, "work_years"):
@@ -583,6 +585,49 @@ def _derive_facts(case: Case) -> None:
         notice = facts["written_notice"].value
         if isinstance(notice, bool):
             _set_fact(case, "advance_notice", not notice, source="rule", status=FactStatus.DERIVED)
+    # 医疗期：只在本案确实涉及医疗期焦点时派生，避免给无关案件塞事实
+    if needed_keys and "medical_period" in needed_keys and not _has(facts, "medical_period"):
+        total_years = facts["total_work_years"].value if _has(facts, "total_work_years") else None
+        company_years = (
+            facts["company_years"].value if _has(facts, "company_years")
+            else (facts["work_years"].value if _has(facts, "work_years") else None)
+        )
+        if total_years is not None and company_years is not None:
+            months = medical_period_months(float(total_years), float(company_years))
+            _set_fact(
+                case, "medical_period", months, source="rule", status=FactStatus.DERIVED,
+                quote=f"累计工龄{total_years:g}年、本单位{company_years:g}年",
+            )
+
+
+_EVENT_LABELS = {
+    "employment_start": "入职",
+    "work_injury_date": "工伤事故发生",
+    "sick_leave_start": "停工留薪期开始",
+    "termination_date": "解除/终止劳动合同",
+    "award_received_date": "收到仲裁裁决书",
+    "non_compete_start": "竞业限制起算",
+    "non_compete_compensation_due_date": "竞业补偿应支付",
+}
+
+
+def _derive_events(case: Case) -> None:
+    """把关键日期事实抽成时间线；只搬运已有事实，不新增日期。"""
+    for key, label in _EVENT_LABELS.items():
+        d = _fact_date(case.facts, key)
+        if d is None:
+            continue
+        if any(e.label == label and e.date == d for e in case.events):
+            continue
+        fact = case.facts[key]
+        case.events.append(Event(
+            event_id=f"evt_{uuid.uuid4().hex[:8]}",
+            date=d,
+            label=label,
+            description=fact.label,
+            provenance=fact.provenance,
+        ))
+    case.events.sort(key=lambda e: (e.date or date.max))
 
 
 # ---------- 期限/金额 ----------
@@ -893,7 +938,8 @@ def analyze_case(
         else:
             _set_fact(case, key, value, source="user", status=FactStatus.CONFIRMED, verified=True)
 
-    _derive_facts(case)
+    _derive_facts(case, set(candidate_keys))
+    _derive_events(case)
     if region and not _has(case.facts, "region"):
         _set_fact(case, "region", region, source="user", status=FactStatus.CONFIRMED, verified=True)
 

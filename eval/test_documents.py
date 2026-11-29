@@ -134,7 +134,7 @@ def main() -> int:
 
     check(build_document(case, "evidence_list").doc_type == DocumentType.EVIDENCE_LIST,
           "字符串类型可分发")
-    for bad in ("demand_letter", "no_such_type"):
+    for bad in ("review_report", "no_such_type"):
         try:
             build_document(case, bad)
             check(False, f"不支持的类型 {bad} 应报错")

@@ -80,6 +80,7 @@ eval/test_case_analysis.py 案件链路：事实 → 焦点 → 要件/期限/�
 eval/test_case_store.py    落库、版本、回滚、续办（不调模型）
 eval/test_documents.py     证据清单与仲裁申请书（不调模型）
 eval/test_cases_api.py     /api/cases 全链路（不调模型）
+eval/test_case_core.py     时间线、医疗期、24 焦点全量覆盖、4 类文书（不调模型）
 eval/test_compensation_scenarios.py 19 个计算场景的边界与报错（不调模型）
 eval/run_eval.py           检索前 5 条命中任一 gold 即算召回，输出 Recall@5 + 明细 CSV
 data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.md
@@ -208,7 +209,7 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 
 | 层 | 内容 | 实现 |
 |---|---|---|
-| 案件模型 | 当事人、事件、事实（含出处）、焦点、要件、证据、期限、金额、文书、审计 | `src/case_model.py` |
+| 案件模型 | 当事人、事件（时间线）、事实（含出处）、焦点、要件、证据、期限、金额、文书、审计 | `src/case_model.py` |
 | 争议焦点 | 24 个焦点（12 核心 + 12 扩展），每个焦点带条文、要件、举证责任、证据清单、期限键、计算场景 | `src/issue_taxonomy.py` |
 | 期限与金额 | 9 条期限规则；19 个计算场景 | `src/deadlines.py`、`src/compensation.py` |
 
@@ -220,13 +221,16 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 - **缺口不猜**：必需事实缺失时焦点状态为 `partial / candidate`，输出缺失清单和下一步问题，不补默认值。
 - **互斥救济不相加**：违法解除 2N、协商解除 N 等属于同一组（`termination_remedy`），只择一列明，其余进「救济方案说明」。
 - **期限口径固定**：期间开始当日不计入、最后一日遇休息日或节假日顺延、中止需显式传入，统一由 `src/deadlines.py` 计算。
+- **时间线与医疗期同样是推导**：关键日期事实自动生成按日排序的时间线；医疗期按累计工龄和本单位工龄由 `medical_period_months` 计算，且只在本案涉及医疗期焦点时派生，不给无关案件塞事实。
 
 ### 文书生成
 
-`src/documents.py` 输出两类可直接使用的 Markdown 文书：
+`src/documents.py` 输出可直接使用的 Markdown 文书：
 
 - **证据清单**：跨焦点合并同一份证据，标注证明对象、关联焦点、持有状态（已持有/待补充/有争议），缺失项单列并给取证建议；
-- **仲裁申请书**：当事人、仲裁请求、事实与理由（逐焦点列要件事实与法条）、法律依据、证据、管辖、落款。
+- **仲裁申请书**：当事人、仲裁请求、事实与理由（逐焦点列要件事实与法条）、法律依据、证据、管辖、落款；
+- **被迫解除劳动合同通知书**：按第 38 条列明情形与解除日期，附办理离职手续、支付补偿的催办事项与送达提示；
+- **催告函**：把已算出的款项整理成表格并合计，限定三日付款期限，逾期转仲裁或监察投诉。
 
 两者都不编事实、不编金额：金额取自案件里的 `Amount`，法条取自焦点的闭集引用，缺什么写「待补充」。
 
@@ -246,7 +250,8 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 | DELETE | `/api/cases/{case_id}` | 彻底删除（含历史版本） |
 | GET | `/api/cases/{case_id}/versions` | 版本列表 |
 | POST | `/api/cases/{case_id}/rollback/{version}` | 回滚（追加新版本） |
-| POST | `/api/cases/{case_id}/documents` | 生成证据清单或仲裁申请书 |
+| POST | `/api/cases/{case_id}/evidence` | 更新证据持有状态并重算要件与金额 |
+| POST | `/api/cases/{case_id}/documents` | 生成证据清单 / 仲裁申请书 / 被迫解除通知书 / 催告函 |
 
 ## 架构
 
@@ -316,6 +321,7 @@ python eval/test_case_analysis.py
 python eval/test_case_store.py
 python eval/test_documents.py
 python eval/test_cases_api.py
+python eval/test_case_core.py
 python eval/test_compensation_scenarios.py
 ```
 
