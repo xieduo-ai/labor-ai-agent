@@ -17,6 +17,8 @@ export interface RelatedLaw {
   text: string;
   /** 「新规适用（场景）」/「关联条文」等来源标记 */
   via?: string;
+  /** 法理排序模型给出的候选内选择理由，不是独立法律依据 */
+  match_reason?: string;
 }
 
 type Tab = "law" | "dispute" | "case";
@@ -88,6 +90,15 @@ function LawCard({ item, index }: { item: RelatedLaw; index: number }) {
           </div>
         </div>
       </div>
+      {item.match_reason && (
+        <div className="mt-2 rounded-lg bg-indigo-50/70 px-2.5 py-2 text-[11px] leading-relaxed text-indigo-800">
+          <span className="font-medium">适用判断 · </span>
+          {item.match_reason}
+          <span className="mt-0.5 block text-[10px] text-indigo-400">
+            模型对候选条文的排序说明，请结合原文核对
+          </span>
+        </div>
+      )}
       <button
         onClick={() => setOpen(!open)}
         className="mt-2 w-full text-left text-[11px] text-brand hover:underline"

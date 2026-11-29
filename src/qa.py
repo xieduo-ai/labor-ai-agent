@@ -21,20 +21,31 @@ def format_context(hits) -> str:
 
 
 def insufficient_reply(hits) -> str:
-    """依据不足时的固定话术：不编结论，只说明缺口和下一步去哪问。"""
-    lines = [
-        "现有法规库中没有足够依据回答这个问题。",
-        "",
-        "可能的原因是：该事项不在本项目收录的劳动法规范围内，或问题缺少关键事实。",
-        "",
-        "建议：",
-        "1. 补充关键事实（所在地区、入职/离职时间、月工资、是否签书面合同）后重试；",
-        "2. 拨打 12333 人力资源社会保障服务热线；",
-        "3. 向用人单位所在地的劳动人事争议仲裁委员会咨询。",
-    ]
+    """依据不足或服务降级时不编结论，并明确区分这两种情况。"""
+    degraded = bool(hits) and any(h.get("score") is None for h in hits[:3])
+    if degraded:
+        lines = [
+            "检索服务暂时降级，无法完成条文相关性核验。",
+            "",
+            "为避免误导，本次不生成确定性法律结论。你可以稍后重试，或先核对下方本地关键词检索到的条文。",
+            "",
+            "也可拨打 12333 人力资源社会保障服务热线，或向劳动人事争议仲裁委员会咨询。",
+        ]
+    else:
+        lines = [
+            "现有法规库中没有足够依据回答这个问题。",
+            "",
+            "可能的原因是：该事项不在本项目收录的劳动法规范围内，或问题缺少关键事实。",
+            "",
+            "建议：",
+            "1. 补充关键事实（所在地区、入职/离职时间、月工资、是否签书面合同）后重试；",
+            "2. 拨打 12333 人力资源社会保障服务热线；",
+            "3. 向用人单位所在地的劳动人事争议仲裁委员会咨询。",
+        ]
     near = [h for h in hits[:3] if h.get("article_no")]
     if near:
-        lines += ["", "检索到的最接近条文（不足以支撑结论）："]
+        heading = "本地关键词检索到的条文（未完成相关性核验）：" if degraded else "检索到的最接近条文（不足以支撑结论）："
+        lines += ["", heading]
         lines += [f"- 《{h['law_name']}》{h['article_no']}" for h in near]
     return "\n".join(lines)
 
@@ -43,7 +54,7 @@ def answer(question: str, history: list[dict] | None = None, top_k: int = 6):
     config.sanity_check()
     hits, plan = search_multi(question, top_k=top_k)
 
-    top_score = float(hits[0].get("score", 0.0)) if hits else 0.0
+    top_score = float(hits[0].get("score") or 0.0) if hits else 0.0
     # 新规场景是确定性规则命中（如「安家费+服务期」→ 解释（二）第十二条），
     # 不依赖向量相似度；此时不应仅因向量分数低就拒答，否则刚注入的条文永远用不上。
     rule_matched = any(str(h.get("via", "")).startswith("新规适用") for h in hits)

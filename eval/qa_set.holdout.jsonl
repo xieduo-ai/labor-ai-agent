@@ -1,0 +1,30 @@
+{"qid": 1, "question": "入职三个多月公司一直没跟我签合同，我能主张多少钱？", "gold_articles": ["中华人民共和国劳动合同法#第八十二条", "中华人民共和国劳动合同法#第十条"], "category": "合同订立", "difficulty": "中"}
+{"qid": 2, "question": "我合同只签了一年，公司却让我试用半年", "gold_articles": ["中华人民共和国劳动合同法#第十九条"], "category": "试用期", "difficulty": "易"}
+{"qid": 3, "question": "试用期只发正式工资的六成，这合法吗？", "gold_articles": ["中华人民共和国劳动合同法#第二十条"], "category": "试用期", "difficulty": "中"}
+{"qid": 4, "question": "我提前一个月交了辞职信，公司非让我再干两个月", "gold_articles": ["中华人民共和国劳动合同法#第三十七条"], "category": "解除终止", "difficulty": "易"}
+{"qid": 5, "question": "公司两个月没发工资，我能不能走人还要补偿？", "gold_articles": ["中华人民共和国劳动合同法#第三十八条", "中华人民共和国劳动合同法#第四十六条"], "category": "工资", "difficulty": "中"}
+{"qid": 6, "question": "老板扣着我的身份证不还，还收了两千押金", "gold_articles": ["中华人民共和国劳动合同法#第九条", "中华人民共和国劳动合同法#第八十四条"], "category": "合同订立", "difficulty": "中"}
+{"qid": 7, "question": "合同到期公司说不续签了，有补偿吗？", "gold_articles": ["中华人民共和国劳动合同法#第四十四条", "中华人民共和国劳动合同法#第四十六条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 8, "question": "公司说要裁一批人，我在名单里", "gold_articles": ["中华人民共和国劳动合同法#第四十一条", "中华人民共和国劳动合同法#第四十七条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 9, "question": "我怀孕了，领导暗示我自己提离职", "gold_articles": ["女职工劳动保护特别规定#第五条", "中华人民共和国劳动合同法#第四十二条"], "category": "女职工", "difficulty": "中"}
+{"qid": 10, "question": "产假到底能休多久？", "gold_articles": ["女职工劳动保护特别规定#第七条"], "category": "女职工", "difficulty": "易"}
+{"qid": 11, "question": "哺乳期每天有一小时喂奶时间吗？", "gold_articles": ["女职工劳动保护特别规定#第九条"], "category": "女职工", "difficulty": "中"}
+{"qid": 12, "question": "上班路上骑车被撞，交警判对方全责，算工伤吗？", "gold_articles": ["工伤保险条例#第十四条"], "category": "工伤", "difficulty": "中"}
+{"qid": 13, "question": "同事在工位上突然倒下，送医院没救回来", "gold_articles": ["工伤保险条例#第十五条"], "category": "工伤", "difficulty": "中"}
+{"qid": 14, "question": "单位说我这不算工伤，让我自己去证明", "gold_articles": ["工伤保险条例#第十九条"], "category": "工伤", "difficulty": "中"}
+{"qid": 15, "question": "工伤在家养伤这几个月，工资还发不发？", "gold_articles": ["工伤保险条例#第三十三条"], "category": "工伤", "difficulty": "中"}
+{"qid": 16, "question": "手指受伤鉴定为十级伤残，能拿多少补助？", "gold_articles": ["工伤保险条例#第三十七条"], "category": "工伤", "difficulty": "中"}
+{"qid": 17, "question": "公司没给我交工伤保险，出事后谁赔？", "gold_articles": ["中华人民共和国社会保险法#第四十一条"], "category": "社保", "difficulty": "中"}
+{"qid": 18, "question": "公司一直按最低基数给我缴社保，可以这样吗？", "gold_articles": ["中华人民共和国社会保险法#第六十条"], "category": "社保", "difficulty": "难"}
+{"qid": 19, "question": "试用期公司能随便让我走吗？", "gold_articles": ["中华人民共和国劳动合同法#第三十九条", "中华人民共和国劳动合同法#第二十一条"], "category": "试用期", "difficulty": "中"}
+{"qid": 20, "question": "干了三年说我不胜任，也没提前通知就让我走", "gold_articles": ["中华人民共和国劳动合同法#第四十条", "中华人民共和国劳动合同法#第四十七条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 21, "question": "每天都干十二个小时，加班费该怎么算？", "gold_articles": ["中华人民共和国劳动法#第四十一条", "中华人民共和国劳动法#第四十四条"], "category": "加班", "difficulty": "中"}
+{"qid": 22, "question": "周末加班不给钱，只给调休，行不行？", "gold_articles": ["中华人民共和国劳动法#第四十四条"], "category": "加班", "difficulty": "中"}
+{"qid": 23, "question": "春节上班是不是三倍工资？", "gold_articles": ["中华人民共和国劳动法#第四十四条"], "category": "加班", "difficulty": "易"}
+{"qid": 24, "question": "我工作八年了，每年年假几天？", "gold_articles": ["职工带薪年休假条例#第三条"], "category": "休假", "difficulty": "易"}
+{"qid": 25, "question": "年假没休完，公司说年底自动清零", "gold_articles": ["职工带薪年休假条例#第五条"], "category": "休假", "difficulty": "中"}
+{"qid": 26, "question": "辞职时公司拖着不结工资", "gold_articles": ["工资支付暂行规定#第九条"], "category": "工资", "difficulty": "中"}
+{"qid": 27, "question": "弄坏公司设备，公司一次扣我半个月工资", "gold_articles": ["工资支付暂行规定#第十六条"], "category": "工资", "difficulty": "难"}
+{"qid": 28, "question": "离职后公司不给开离职证明", "gold_articles": ["中华人民共和国劳动合同法#第五十条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 29, "question": "劳动仲裁有没有时效？拖久了是不是就不能告了？", "gold_articles": ["中华人民共和国劳动争议调解仲裁法#第二十七条"], "category": "仲裁程序", "difficulty": "中"}
+{"qid": 30, "question": "加班记录都在公司系统里，我拿不到证据怎么办？", "gold_articles": ["中华人民共和国劳动争议调解仲裁法#第六条"], "category": "仲裁程序", "difficulty": "难"}

@@ -52,6 +52,21 @@ USE_RERANK = os.getenv("USE_RERANK", "1") == "1"
 # 库外问题（公积金提取、离婚财产）普遍 <0.1）。
 MIN_RELEVANCE = float(os.getenv("MIN_RELEVANCE", "0.25"))
 
+# 检索前的口语 -> 法条式 query 改写（见 src/query_rewrite.py）。
+# 默认开启；设为 0 可退回「仅人工词典」的老路径，用于消融对比。
+USE_QUERY_REWRITE = os.getenv("USE_QUERY_REWRITE", "1") == "1"
+
+# 候选条文法理排序：只在检索候选集合内选择，不允许模型新增条号。
+# 默认关闭：概念题集有提升，但 40 题口语集出现一题回退，需更充分验证后再开启。
+# 设为 1 可做实验；设为 0 始终退回 Cross-Encoder 排序。
+USE_LEGAL_RANK = os.getenv("USE_LEGAL_RANK", "0") == "1"
+
+# 来源优先级 + 同条互斥（见 src/source_priority.py）。
+# 实测：补录《劳动合同法实施条例》后启用互斥，165 题召回 146，仍低于不补录时的 150，
+# 且教科书集 23→20，未通过门禁，故默认关闭；待换更可靠的"事项级"互斥再评估。
+USE_SOURCE_DEDUPE = os.getenv("USE_SOURCE_DEDUPE", "0") == "1"
+DEDUPE_SIM = float(os.getenv("DEDUPE_SIM", "0.75"))
+
 
 def sanity_check() -> None:
     """启动时自检，报错比跑到一半失败好。"""

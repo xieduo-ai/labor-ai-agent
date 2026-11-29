@@ -212,7 +212,7 @@ export default function AgentPage() {
 
   /** 每次检索命中都累加进右侧资料栏（去重），只收真实工具返回值 */
   const collectLaws = useCallback((result?: Record<string, unknown>) => {
-    const arts = (result?.articles as Array<{ law: string; article: string; text: string; via?: string }>) ?? [];
+    const arts = (result?.articles as Array<{ law: string; article: string; text: string; via?: string; match_reason?: string }>) ?? [];
     if (!arts.length) return;
     setLaws((prev) => {
       const seen = new Set(prev.map((l) => `${l.law}-${l.article}`));
@@ -221,7 +221,7 @@ export default function AgentPage() {
         const k = `${a.law}-${a.article}`;
         if (!seen.has(k)) {
           seen.add(k);
-          next.push({ law: a.law, article: a.article, text: a.text, via: a.via ?? "" });
+          next.push({ law: a.law, article: a.article, text: a.text, via: a.via ?? "", match_reason: a.match_reason ?? "" });
         }
       }
       return next;
@@ -259,6 +259,7 @@ export default function AgentPage() {
             article: s.article_no,
             text: s.text ?? "",
             via: s.via ?? "",
+            match_reason: s.match_reason ?? "",
           }))
         );
         if (data.in_domain === false) {

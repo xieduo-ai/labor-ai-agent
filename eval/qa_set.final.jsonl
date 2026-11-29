@@ -1,0 +1,10 @@
+{"qid": 501, "question": "公司把工资拆成基本工资和现金补贴，社保只按基本工资交", "gold_articles": ["中华人民共和国社会保险法#第六十条"], "category": "社保", "difficulty": "难"}
+{"qid": 502, "question": "合同写着加班费已经包含在月薪里，以后都不另算", "gold_articles": ["中华人民共和国劳动法#第四十四条"], "category": "加班", "difficulty": "难"}
+{"qid": 503, "question": "我旷工一天，公司直接扣三天工资", "gold_articles": ["工资支付暂行规定#第十五条"], "category": "工资", "difficulty": "难"}
+{"qid": 504, "question": "干了一个月还在试用期，公司没给我买社保", "gold_articles": ["中华人民共和国社会保险法#第五十八条"], "category": "试用期", "difficulty": "中"}
+{"qid": 505, "question": "我休完产假回来，原岗位被别人占了，公司让我自己辞职", "gold_articles": ["女职工劳动保护特别规定#第五条", "中华人民共和国劳动合同法#第四十二条"], "category": "女职工", "difficulty": "中"}
+{"qid": 506, "question": "公司一直不安排我休年假，我能要求三倍工资吗", "gold_articles": ["职工带薪年休假条例#第五条"], "category": "休假", "difficulty": "中"}
+{"qid": 507, "question": "仲裁时公司拿不出我签字的考勤表", "gold_articles": ["中华人民共和国劳动争议调解仲裁法#第六条"], "category": "仲裁程序", "difficulty": "难"}
+{"qid": 508, "question": "劳动合同里写离职要赔公司十万块", "gold_articles": ["中华人民共和国劳动合同法#第二十五条"], "category": "违约金", "difficulty": "中"}
+{"qid": 509, "question": "我被劳务派遣公司派到别的工厂干活，谁才是我的用人单位", "gold_articles": ["中华人民共和国劳动合同法#第五十八条"], "category": "劳务派遣", "difficulty": "中"}
+{"qid": 510, "question": "合同里没写工资多少，只写按公司规定执行", "gold_articles": ["中华人民共和国劳动合同法#第十七条"], "category": "合同订立", "difficulty": "中"}

@@ -1,0 +1,10 @@
+{"qid": 401, "question": "公司把我当正式员工用，但一直让我签劳务协议", "gold_articles": ["中华人民共和国劳动合同法#第七条"], "category": "合同订立", "difficulty": "难"}
+{"qid": 402, "question": "辞职后公司扣着我最后一个月的钱说我没交接好", "gold_articles": ["工资支付暂行规定#第九条"], "category": "工资", "difficulty": "中"}
+{"qid": 403, "question": "连续签了两次一年合同，第三次公司还要签一年的", "gold_articles": ["中华人民共和国劳动合同法#第十四条"], "category": "合同订立", "difficulty": "难"}
+{"qid": 404, "question": "上班时被机器压伤，单位让我先自己垫医药费", "gold_articles": ["工伤保险条例#第三十条"], "category": "工伤", "difficulty": "中"}
+{"qid": 405, "question": "主管天天骂人还逼我加班，我能不能直接走还要补偿", "gold_articles": ["中华人民共和国劳动合同法#第三十八条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 406, "question": "公司说要给我调岗降薪，我不同意", "gold_articles": ["中华人民共和国劳动合同法#第三十五条"], "category": "合同变更", "difficulty": "中"}
+{"qid": 407, "question": "试用期两个月到了，公司说再延长一个月", "gold_articles": ["中华人民共和国劳动合同法#第十九条"], "category": "试用期", "difficulty": "中"}
+{"qid": 408, "question": "我工伤评了九级，不想干了，公司还该给我什么钱", "gold_articles": ["工伤保险条例#第三十七条"], "category": "工伤", "difficulty": "难"}
+{"qid": 409, "question": "单位没给我缴社保，我自己能去补缴吗", "gold_articles": ["中华人民共和国社会保险法#第六十三条"], "category": "社保", "difficulty": "中"}
+{"qid": 410, "question": "老板用个人微信发工资，从来不走公司账户", "gold_articles": ["中华人民共和国劳动法#第五十条"], "category": "工资", "difficulty": "难"}

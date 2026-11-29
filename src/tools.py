@@ -68,6 +68,7 @@ def search_law(query: str, top_k: int = 5) -> dict:
                 "article": h.get("article_no", ""),
                 # 关联条文来自「法条互相引用」而非命中，标出来让模型知道权重更低
                 "via": h.get("via", ""),
+                "match_reason": h.get("match_reason", ""),
                 "text": (h.get("text", "") or "")[:400],
             }
             for h in hits

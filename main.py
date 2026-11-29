@@ -65,6 +65,7 @@ class QASource(BaseModel):
     law_name: str
     article_no: str
     text: str = ""
+    match_reason: str = ""
 
 
 class QAResponse(BaseModel):
@@ -152,7 +153,7 @@ def qa(req: QARequest):
     result = answer(req.question, history=req.history)
     return QAResponse(
         answer=result["answer"],
-        sources=[QASource(**{k: h.get(k, "") for k in ("law_name", "article_no", "text")})
+        sources=[QASource(**{k: h.get(k, "") for k in ("law_name", "article_no", "text", "match_reason")})
                  for h in result["sources"]],
         in_domain=True,
     )

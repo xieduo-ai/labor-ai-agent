@@ -12,6 +12,8 @@ export interface QASource {
   text?: string;
   /** 关联条文 / 新规适用等来源标记；普通检索命中为空 */
   via?: string;
+  /** 法理排序模型给出的候选内选择理由，不是独立法律依据 */
+  match_reason?: string;
 }
 
 export interface QAResponse {

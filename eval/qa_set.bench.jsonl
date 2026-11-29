@@ -1,0 +1,20 @@
+{"qid": 601, "question": "公司扣我工资说是服装押金", "gold_articles": ["中华人民共和国劳动合同法#第九条"], "category": "合同订立", "difficulty": "中"}
+{"qid": 602, "question": "我干了十年被辞退，能拿多少个月", "gold_articles": ["中华人民共和国劳动合同法#第四十七条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 603, "question": "单位要我签自愿不缴社保的承诺书", "gold_articles": ["最高人民法院关于审理劳动争议案件适用法律问题的解释（二）#第十九条"], "category": "社保", "difficulty": "难"}
+{"qid": 604, "question": "上班时被同事打伤算不算工伤", "gold_articles": ["工伤保险条例#第十四条"], "category": "工伤", "difficulty": "中"}
+{"qid": 605, "question": "年假五天没休，公司只给一天工资", "gold_articles": ["职工带薪年休假条例#第五条"], "category": "休假", "difficulty": "中"}
+{"qid": 606, "question": "我被调到外地工作，不去就让我辞职", "gold_articles": ["中华人民共和国劳动合同法#第三十五条"], "category": "合同变更", "difficulty": "中"}
+{"qid": 607, "question": "试用期三个月满了又让我再试用三个月", "gold_articles": ["中华人民共和国劳动合同法#第十九条"], "category": "试用期", "difficulty": "中"}
+{"qid": 608, "question": "公司破产了，我的工资和补偿还能拿到吗", "gold_articles": ["中华人民共和国劳动合同法#第四十四条", "中华人民共和国劳动合同法#第四十六条"], "category": "解除终止", "difficulty": "难"}
+{"qid": 609, "question": "非全日制小时工有没有加班费", "gold_articles": ["中华人民共和国劳动合同法#第七十二条"], "category": "工时", "difficulty": "难"}
+{"qid": 610, "question": "我工伤后单位把我辞了", "gold_articles": ["中华人民共和国劳动合同法#第四十二条"], "category": "工伤", "difficulty": "中"}
+{"qid": 611, "question": "公司拖欠三个月工资，我能直接辞职要补偿吗", "gold_articles": ["中华人民共和国劳动合同法#第三十八条", "中华人民共和国劳动合同法#第四十六条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 612, "question": "离职时公司让我签放弃补偿的协议", "gold_articles": ["中华人民共和国劳动合同法#第二十六条"], "category": "解除终止", "difficulty": "难"}
+{"qid": 613, "question": "劳务派遣工被退回派遣公司，工资谁发", "gold_articles": ["中华人民共和国劳动合同法#第五十八条"], "category": "劳务派遣", "difficulty": "中"}
+{"qid": 614, "question": "单位没提前通知就辞退我，能要代通知金吗", "gold_articles": ["中华人民共和国劳动合同法#第四十条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 615, "question": "我在哺乳期被调去上夜班", "gold_articles": ["女职工劳动保护特别规定#第九条"], "category": "女职工", "difficulty": "中"}
+{"qid": 616, "question": "工伤认定后单位不给我申请劳动能力鉴定", "gold_articles": ["工伤保险条例#第二十三条"], "category": "工伤", "difficulty": "中"}
+{"qid": 617, "question": "加班费按基本工资算还是按全额工资算", "gold_articles": ["中华人民共和国劳动法#第四十四条"], "category": "加班", "difficulty": "难"}
+{"qid": 618, "question": "公司让我周末值班但不给钱", "gold_articles": ["中华人民共和国劳动法#第四十四条"], "category": "加班", "difficulty": "易"}
+{"qid": 619, "question": "仲裁裁决公司不执行怎么办", "gold_articles": ["中华人民共和国劳动争议调解仲裁法#第五十一条"], "category": "仲裁程序", "difficulty": "中"}
+{"qid": 620, "question": "经济补偿的月工资包括奖金吗", "gold_articles": ["中华人民共和国劳动合同法#第四十七条"], "category": "解除终止", "difficulty": "难", "annotation_note": "更直接的《劳动合同法实施条例》第二十七条未收录：实测补录后 165 题召回 150→144，因条文与劳动合同法高度重叠稀释索引，已回滚。此处只标库内可引用的第四十七条"}

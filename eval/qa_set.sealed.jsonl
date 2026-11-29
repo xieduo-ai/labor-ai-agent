@@ -1,0 +1,10 @@
+{"qid": 101, "question": "公司让我签竞业限制，两年内不能去同行，但一直不给补偿", "gold_articles": ["中华人民共和国劳动合同法#第二十三条", "中华人民共和国劳动合同法#第二十四条"], "category": "竞业限制", "difficulty": "中"}
+{"qid": 102, "question": "公司出钱送我去培训，要我签五年服务期，违约金怎么算", "gold_articles": ["中华人民共和国劳动合同法#第二十二条"], "category": "服务期", "difficulty": "中"}
+{"qid": 103, "question": "我在同一家公司连续干了十年，能要求签无固定期限合同吗", "gold_articles": ["中华人民共和国劳动合同法#第十四条"], "category": "合同订立", "difficulty": "中"}
+{"qid": 104, "question": "公司把我调到外省的分公司，我不想去", "gold_articles": ["中华人民共和国劳动合同法#第三十五条"], "category": "合同变更", "difficulty": "中"}
+{"qid": 105, "question": "劳务派遣工和正式工干一样的活，工资差一半", "gold_articles": ["中华人民共和国劳动合同法#第六十三条"], "category": "劳务派遣", "difficulty": "难"}
+{"qid": 106, "question": "我已经退休领养老金了，又被公司请回去上班，还算劳动关系吗", "gold_articles": ["最高人民法院关于审理劳动争议案件适用法律问题的解释（一）#第三十二条"], "category": "退休返聘", "difficulty": "难"}
+{"qid": 107, "question": "员工手册没开过会讨论，公司就按手册罚我钱", "gold_articles": ["中华人民共和国劳动合同法#第四条"], "category": "规章制度", "difficulty": "难"}
+{"qid": 108, "question": "生病住院能有多长的医疗期", "gold_articles": ["企业职工患病或非因工负伤医疗期规定#第三条"], "category": "医疗期", "difficulty": "中"}
+{"qid": 109, "question": "公司拖欠工资，除了补发还能要赔偿吗", "gold_articles": ["中华人民共和国劳动合同法#第八十五条"], "category": "工资", "difficulty": "中"}
+{"qid": 110, "question": "仲裁开庭后多久能出结果", "gold_articles": ["中华人民共和国劳动争议调解仲裁法#第四十三条"], "category": "仲裁程序", "difficulty": "中"}

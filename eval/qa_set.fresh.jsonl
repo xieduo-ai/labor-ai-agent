@@ -1,0 +1,10 @@
+{"qid": 201, "question": "入职时要交体检费和服装费，公司收了我八百", "gold_articles": ["中华人民共和国劳动合同法#第九条"], "category": "合同订立", "difficulty": "中"}
+{"qid": 202, "question": "上个月加班审批单我都交了，公司说没批就不算", "gold_articles": ["中华人民共和国劳动争议调解仲裁法#第六条"], "category": "仲裁程序", "difficulty": "难"}
+{"qid": 203, "question": "我在公司干了两年半，被违法辞退能拿几个月工资", "gold_articles": ["中华人民共和国劳动合同法#第八十七条", "中华人民共和国劳动合同法#第四十七条"], "category": "解除终止", "difficulty": "中"}
+{"qid": 204, "question": "单位让我签自愿放弃社保的协议", "gold_articles": ["中华人民共和国劳动合同法#第二十六条"], "category": "社保", "difficulty": "难"}
+{"qid": 205, "question": "工伤认定申请有没有时间限制", "gold_articles": ["工伤保险条例#第十七条"], "category": "工伤", "difficulty": "中"}
+{"qid": 206, "question": "离职交接没办完，公司能不能不发我工资", "gold_articles": ["工资支付暂行规定#第九条"], "category": "工资", "difficulty": "中"}
+{"qid": 207, "question": "竞业限制最多能限制几年", "gold_articles": ["中华人民共和国劳动合同法#第二十四条"], "category": "竞业限制", "difficulty": "易"}
+{"qid": 208, "question": "怀孕期间公司能降低我工资吗", "gold_articles": ["女职工劳动保护特别规定#第五条"], "category": "女职工", "difficulty": "易"}
+{"qid": 209, "question": "试用期要不要给我交社保", "gold_articles": ["中华人民共和国社会保险法#第五十八条"], "category": "社保", "difficulty": "中"}
+{"qid": 210, "question": "劳动仲裁要去哪个地方申请", "gold_articles": ["中华人民共和国劳动争议调解仲裁法#第二十一条"], "category": "仲裁程序", "difficulty": "中"}
