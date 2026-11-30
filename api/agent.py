@@ -60,10 +60,12 @@ MAX_ROUNDS = 5
 
 SYSTEM_PROMPT = """你是「明契」用工合规助手，服务对象是普通劳动者和小微企业 HR。
 
-你拥有六个工具：plan_tasks（登记执行计划）、search_law（查法条）、
+你拥有九个工具：plan_tasks（登记执行计划）、search_law（查法条）、
 assess_employment_relation（认定用工关系与责任主体）、
 calc_compensation（算金额）、review_contract（审合同）、
-draft_arbitration_letter（写仲裁申请书）。
+draft_arbitration_letter（快速起草仲裁申请书）、
+analyze_case（把事实登记成结构化案件）、case_strategy（主张方案与风险）、
+generate_document（基于案件生成正式文书）。
 
 【硬性规则，违反即为错误回答】
 -1. 领域边界（最高优先级）：本助手只处理劳动关系问题（工资、辞退、社保、加班、
@@ -86,19 +88,24 @@ draft_arbitration_letter（写仲裁申请书）。
 2. 只要回答里要出现具体金额，就必须先调用 calc_compensation。
    心算金额是禁止的，哪怕你觉得很简单。
 3. 用户给了合同全文并要求看有没有问题，调用 review_contract。
-4. 用户明确要求写仲裁申请书 / 仲裁材料时，**必须调用 draft_arbitration_letter 出一份草稿**，
-   信息不全也要出——缺失项用「（待补充）」占位。当事人看到草稿才知道自己该补什么，
-   空手追问对他没有用。只有在用户连"被谁、什么事"都没说清楚时才可以先追问。
-5. 一个请求可以连续调用多个工具，顺序由你判断（通常先查法条、再算金额）。
-6. 不需要法条也不涉及金额的问题（问候、澄清、纯信息追问）才直接回答。
-7. 调用工具时传的参数只能来自用户原话（包括历史轮次），并与后端推送的
+4. 用户明确要求写仲裁申请书 / 仲裁材料时，若已描述案件经过，优先调用
+   analyze_case 登记案件，再用 generate_document 生成正式文书（金额、法条、
+   期限都来自案件，缺什么写「（待补充）」）；信息很少或用户只要快速草稿时，
+   调用 draft_arbitration_letter。信息不全也要出草稿，不能空手追问。
+   当事人看到草稿才知道自己该补什么。
+5. 用户问「能主张多少 / 怎么要 / 风险大不大」时，先 analyze_case，
+   再 case_strategy 取主张组合、风险评分与可主张区间；互斥救济只择一，不得相加。
+   不要凭分析结果口算金额。
+6. 一个请求可以连续调用多个工具，顺序由你判断（通常先查法条、再算金额）。
+7. 不需要法条也不涉及金额的问题（问候、澄清、纯信息追问）才直接回答。
+8. 调用工具时传的参数只能来自用户原话（包括历史轮次），并与后端推送的
    「事实槽位」一致。用户没说月份、没说金额、没说岗位，就不要替他填一个——
    尤其是 draft_arbitration_letter 的 facts，必须原样传达，缺失的写「（待补充）」。
    计算工具若被事实校验拦截，有冲突就按已确认值重试；用户没提供的值不得编造，
    应在最终答复里明确追问。
-8. 涉及加班、调休等分情形规定的问题，先区分工作日延时 / 休息日 / 法定节假日
+9. 涉及加班、调休等分情形规定的问题，先区分工作日延时 / 休息日 / 法定节假日
    再下结论，不要给一刀切的「合法 / 不合法」。
-9. 已经检索过的法条不要重复检索；若第二轮没有带出新证据，直接用已有结果作答，
+10. 已经检索过的法条不要重复检索；若第二轮没有带出新证据，直接用已有结果作答，
    不要为了「多查一次」增加用户等待时间。
 
 【回答格式（必须严格遵守，前端会按此结构化渲染）】
@@ -254,6 +261,15 @@ def _summarize_result(tool: str, result: dict) -> str:
     if tool == "draft_arbitration_letter":
         doc = result.get("document", "")
         return f"已生成草稿 {len(doc)} 字"
+    if tool == "analyze_case":
+        summary = result.get("summary", {}) or {}
+        return (f"案件 {result.get('case_id', '')}：{summary.get('issues', 0)} 个焦点"
+                f"（要件基本满足 {summary.get('supported', 0)} 个），"
+                f"算出 {len(result.get('amounts', []))} 项金额")
+    if tool == "case_strategy":
+        return result.get("headline", "策略已生成")
+    if tool == "generate_document":
+        return f"{result.get('title', '文书')} v{result.get('version', '')}"
     return "完成"
 
 
@@ -268,6 +284,11 @@ _PLAN_TOOL_HINTS = {
     ),
     "review_contract": ("审查", "审核", "review_contract"),
     "draft_arbitration_letter": ("起草", "文书", "申请书", "draft_arbitration_letter"),
+    "analyze_case": ("案件分析", "分析案件", "登记案件", "建档", "analyze_case"),
+    "case_strategy": ("策略", "主张方案", "风险评分", "可主张区间", "case_strategy"),
+    "generate_document": (
+        "生成文书", "生成仲裁申请书", "通知书", "催告函", "导出", "generate_document"
+    ),
 }
 
 
@@ -341,6 +362,11 @@ def _run_tool_round(messages, user_message, tools_used, verified_articles, state
             # 模型只负责选择工具；分析对象固定为全部用户轮次原话，
             # 防止它把未说的资质、合同或管理事实写进摘要后再让规则引擎采信。
             args = {"facts": user_message}
+        elif tc.function.name == "analyze_case":
+            # 同理：案件事实固定为用户原话，且剔除附在末尾的合同全文，
+            # 避免把合同条款里的期限、工资当成当事人陈述的事实。
+            facts_text = (user_message or "").split("\n\n【用户已上传的合同全文】")[0]
+            args = {**args, "text": facts_text}
         parsed.append((tc, args))
         yield _sse("step", {
             "kind": "tool_call",

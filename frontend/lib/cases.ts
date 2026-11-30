@@ -335,6 +335,15 @@ export function createDocument(
   );
 }
 
+/** 导出链接：后端以附件形式返回，内容与案件里保存的文书逐字一致。 */
+export function documentExportUrl(
+  caseId: string,
+  documentId: string,
+  fmt: "docx" | "md" = "docx"
+) {
+  return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}/export?format=${fmt}`;
+}
+
 export function listVersions(caseId: string) {
   return request<{ versions: VersionItem[] }>(
     `/api/cases/${encodeURIComponent(caseId)}/versions`

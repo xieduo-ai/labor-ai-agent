@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { createDocument, DOC_TYPES, type CaseDocument } from "@/lib/cases";
+import { createDocument, documentExportUrl, DOC_TYPES, type CaseDocument } from "@/lib/cases";
 import { errMessage } from "@/lib/api";
 import { Badge, Card, DOC_TYPE_LABEL } from "./shared";
 
@@ -79,13 +79,21 @@ export function DocumentPanel({
               {generated.title}
               <span className="ml-2 text-[10.5px] text-white/35">v{generated.version}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => void copy()}
-              className="rounded-lg border border-white/15 px-3 py-1 text-[11px] text-white/65 transition-colors hover:border-white/30 hover:text-white/90"
-            >
-              复制
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={documentExportUrl(caseId, generated.document_id, "docx")}
+                className="rounded-lg border border-amber-400/35 px-3 py-1 text-[11px] text-amber-300/90 transition-colors hover:border-amber-400/60 hover:text-amber-200"
+              >
+                导出 Word
+              </a>
+              <button
+                type="button"
+                onClick={() => void copy()}
+                className="rounded-lg border border-white/15 px-3 py-1 text-[11px] text-white/65 transition-colors hover:border-white/30 hover:text-white/90"
+              >
+                复制
+              </button>
+            </div>
           </div>
           <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-black/20 p-4 text-[12px] leading-relaxed text-white/75">
             {generated.content}
@@ -108,6 +116,12 @@ export function DocumentPanel({
               >
                 <span className="text-[12px] text-white/75">{d.title}</span>
                 <Badge tone="gray">{DOC_TYPE_LABEL[d.doc_type] ?? d.doc_type}</Badge>
+                <a
+                  href={documentExportUrl(caseId, d.document_id, "docx")}
+                  className="text-[10.5px] text-amber-300/80 underline-offset-2 transition-colors hover:text-amber-200 hover:underline"
+                >
+                  导出 Word
+                </a>
                 <span className="ml-auto text-[10.5px] text-white/35">
                   v{d.version} · {d.created_at}
                 </span>

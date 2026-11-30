@@ -10,6 +10,7 @@ GET    /api/cases/{case_id}/versions            版本列表
 POST   /api/cases/{case_id}/rollback/{version}  回滚（追加新版本，不删历史）
 POST   /api/cases/{case_id}/evidence            更新证据持有状态并重算要件
 POST   /api/cases/{case_id}/documents           生成并挂载文书
+GET    /api/cases/{case_id}/documents/{id}/export 导出文书（Word / Markdown）
 
 设计约束
 --------
@@ -22,13 +23,15 @@ from __future__ import annotations
 import json
 from datetime import date
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from src import case_store
 from src.case_analysis import analyze_case
 from src.case_model import Case, Event, EvidenceStatus
+from src.docx_export import export_document
 from src.documents import attach, build_document
 from src.strategy import build_strategy
 
@@ -198,6 +201,28 @@ def create_document(case_id: str, req: DocumentRequest) -> dict[str, Any]:
     attach(case, document)
     saved = case_store.save(case, action=f"document:{document.doc_type.value}")
     return {"document": document.to_dict(), "saved": saved}
+
+
+@router.get("/{case_id}/documents/{document_id}/export")
+def export_document_file(
+    case_id: str,
+    document_id: str,
+    fmt: str | None = Query(None, alias="format"),
+) -> Response:
+    """导出文书：默认 Word，`format=md` 导出 Markdown。内容与案件里存的完全一致。"""
+    case = _load_or_404(case_id)
+    document = next((d for d in case.documents if d.document_id == document_id), None)
+    if document is None:
+        raise HTTPException(status_code=404, detail=f"文书不存在：{document_id}")
+
+    content, media_type, filename = export_document(document, fmt or "docx")
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+        },
+    )
 
 
 if __name__ == "__main__":

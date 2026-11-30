@@ -12,12 +12,16 @@ Agent 循环（api/agent.py）只负责「让模型决定调哪个、把结果�
 import json
 from typing import Any, Callable
 
+from src import case_store
+from src.case_analysis import analyze_case as _analyze_case
 from src.compensation import SCENARIOS, calc_compensation as _calc
+from src.documents import attach, build_document
 from src.judicial_rules import match_scenarios
 from src.llm import chat
 from src.retrieve import search_multi
 from src.review import review_contract, split_clauses
 from src.relation import assess_relation
+from src.strategy import build_strategy
 
 
 # ---------- 工具实现 ----------
@@ -208,6 +212,128 @@ def draft_arbitration_letter(facts: str) -> dict:
     }
 
 
+# ---------- 案件工作台工具 ----------
+# 这三个工具把「案件分析 / 策略 / 文书」接进 Agent，但不放宽确定性边界：
+# 事实只能来自用户原话（Agent 循环会把 text 覆盖成完整用户轮次），
+# 金额只由 compensation 计算器产生，法条只来自闭集 ISSUES，模型只负责选择
+# 调用哪个工具、把结果讲给用户。
+
+CASE_DOC_TYPES = (
+    "arbitration_application",
+    "evidence_list",
+    "forced_resignation_notice",
+    "demand_letter",
+)
+
+
+def analyze_case_tool(
+    text: str,
+    region: str = "",
+    save: bool = True,
+    max_issues: int = 5,
+) -> dict:
+    """把事实经过变成结构化案件：焦点、要件、期限、金额、待补事实。
+
+    不使用内层 LLM（use_llm=False）：Agent 已经在和用户对话，这里只做确定性
+    解析，避免同一段事实被两次模型抽取、产生不一致的金额参数。
+    """
+    text = (text or "").strip()
+    if len(text) < 10:
+        return {"error": "请提供至少 10 个字的事实经过（入职时间、月薪、发生了什么）"}
+
+    result = _analyze_case(
+        text,
+        region=(region or "").strip(),
+        use_llm=False,
+        max_issues=max(1, min(int(max_issues or 5), 8)),
+    )
+    case = result.case
+    saved = case_store.save(case, action="agent_analyze") if save else None
+
+    issues = [
+        {
+            "key": i.key,
+            "label": i.label,
+            "status": i.status.value,
+            "conclusion": (i.conclusion or "")[:140],
+        }
+        for i in case.issues
+    ][:6]
+    amounts = [
+        {"label": a.label, "result": a.result, "formula": a.formula or ""}
+        for a in case.amounts
+        if a.result is not None
+    ][:6]
+    events = [
+        {"date": e.date.isoformat() if e.date else None, "label": e.label}
+        for e in case.events
+    ][:8]
+    deadlines = [
+        {
+            "label": d.label,
+            "due_date": d.due_date.isoformat() if d.due_date else None,
+            "days_left": d.days_left,
+            "status": d.status.value,
+        }
+        for d in case.deadlines
+    ][:8]
+
+    return {
+        "case_id": case.case_id,
+        "saved_version": (saved or {}).get("version"),
+        "summary": case.summary(),
+        "matched_issues": result.matched_issues,
+        "missing_facts": result.missing_facts[:8],
+        "next_questions": result.next_questions[:5],
+        "warnings": result.warnings[:3],
+        "issues": issues,
+        "amounts": amounts,
+        "amount_note": "金额均由确定性计算器产生；互斥救济未相加，需用 case_strategy 看主方案。",
+        "deadlines": deadlines,
+        "events": events,
+    }
+
+
+def case_strategy_tool(case_id: str) -> dict:
+    """读取已登记案件，给出主张组合、风险评分与可主张区间。"""
+    case = case_store.load((case_id or "").strip())
+    if case is None:
+        return {"error": f"案件不存在：{case_id}。请先调用 analyze_case 登记案件。"}
+    return build_strategy(case)
+
+
+def generate_document_tool(
+    case_id: str,
+    doc_type: str = "arbitration_application",
+) -> dict:
+    """基于已登记案件生成文书并保存；缺事实处保留「待补充」，不编内容。"""
+    case = case_store.load((case_id or "").strip())
+    if case is None:
+        return {
+            "error": f"案件不存在：{case_id}。请先调用 analyze_case 登记案件。",
+            "supported_doc_types": list(CASE_DOC_TYPES),
+        }
+    try:
+        document = build_document(case, doc_type)
+    except ValueError as e:
+        return {"error": str(e), "supported_doc_types": list(CASE_DOC_TYPES)}
+
+    attach(case, document)
+    saved = case_store.save(case, action=f"agent_document:{document.doc_type.value}")
+    content = document.content
+    return {
+        "case_id": case.case_id,
+        "document_id": document.document_id,
+        "doc_type": document.doc_type.value,
+        "title": document.title,
+        "version": document.version,
+        "saved_version": (saved or {}).get("version"),
+        "content": content[:4000],
+        "truncated": len(content) > 4000,
+        "download_hint": "可在案件工作台 /cases 打开该案件，一键导出 Word。",
+    }
+
+
 # ---------- 给模型看的 schema（OpenAI function calling 格式）----------
 
 TOOL_SCHEMAS: list[dict] = [
@@ -365,6 +491,71 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "analyze_case",
+            "description": "把当事人的事实经过登记成结构化案件：识别争议焦点、核对要件、"
+                           "计算期限与金额、列出待补充事实。用户描述劳动纠纷经过、"
+                           "询问能主张什么、需要正式评估时必须调用。只传用户原话，"
+                           "不得替用户补充入职时间、工资或解除理由。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "用户关于案件经过的完整原话（入职、工资、解除经过、诉求），"
+                                       "不要改写，也不要添加用户没说的内容",
+                    },
+                    "region": {
+                        "type": "string",
+                        "description": "劳动合同履行地或单位所在地，如「武汉」「湖北」；用户没提就留空",
+                    },
+                    "max_issues": {
+                        "type": "integer",
+                        "description": "最多分析几个争议焦点，默认 5，最多 8",
+                    },
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "case_strategy",
+            "description": "读取已登记案件的策略：主方案与备选金额（互斥救济只择一、不相加）、"
+                           "风险评分和可主张区间。调用 analyze_case 后要下结论时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string", "description": "analyze_case 返回的 case_id"},
+                },
+                "required": ["case_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_document",
+            "description": "基于已登记案件生成并保存文书：仲裁申请书、证据清单、"
+                           "被迫解除通知书、催告函。金额与法条只取自案件，缺事实写「待补充」。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string", "description": "analyze_case 返回的 case_id"},
+                    "doc_type": {
+                        "type": "string",
+                        "enum": list(CASE_DOC_TYPES),
+                        "description": "arbitration_application=仲裁申请书；evidence_list=证据清单；"
+                                       "forced_resignation_notice=被迫解除通知书；demand_letter=催告函",
+                    },
+                },
+                "required": ["case_id", "doc_type"],
+            },
+        },
+    },
 ]
 
 # name -> 可调用对象。Agent 循环按模型返回的 name 查表
@@ -375,6 +566,9 @@ TOOL_IMPL: dict[str, Callable[..., dict]] = {
     "review_contract": review_contract_tool,
     "calc_compensation": calc_compensation_tool,
     "draft_arbitration_letter": draft_arbitration_letter,
+    "analyze_case": analyze_case_tool,
+    "case_strategy": case_strategy_tool,
+    "generate_document": generate_document_tool,
 }
 
 # 中文标签，前端渲染步骤时显示
@@ -385,6 +579,9 @@ TOOL_LABELS = {
     "review_contract": "审查合同",
     "calc_compensation": "计算赔偿金",
     "draft_arbitration_letter": "起草仲裁申请书",
+    "analyze_case": "登记并分析案件",
+    "case_strategy": "生成主张策略",
+    "generate_document": "生成案件文书",
 }
 
 

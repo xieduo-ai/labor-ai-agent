@@ -82,6 +82,9 @@ eval/test_documents.py     证据清单与仲裁申请书（不调模型）
 eval/test_cases_api.py     /api/cases 全链路（不调模型）
 eval/test_case_core.py     时间线、医疗期、24 焦点全量覆盖、4 类文书（不调模型）
 eval/test_strategy.py      主张组合、互斥择一、风险评分、可主张区间（不调模型）
+eval/test_documents_export.py 文书导出 Word/Markdown 与降级（不调模型）
+eval/test_case_tools.py    Agent 案件工具：分析 / 策略 / 文书（不调模型）
+eval/test_seed_demo.py     演示种子幂等与重置（不调模型）
 eval/test_compensation_scenarios.py 19 个计算场景的边界与报错（不调模型）
 eval/run_eval.py           检索前 5 条命中任一 gold 即算召回，输出 Recall@5 + 明细 CSV
 data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.md
@@ -235,6 +238,14 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 
 两者都不编事实、不编金额：金额取自案件里的 `Amount`，法条取自焦点的闭集引用，缺什么写「待补充」。
 
+### 文书导出
+
+`GET /api/cases/{case_id}/documents/{document_id}/export` 把案件里保存的文书原样导出：
+
+- 默认 `format=docx`，用 `src/docx_export.py` 解析 Markdown 的标题、表格、列表与引用后写入 Word，中文字体与表格样式已设好；
+- `format=md` 直接返回 Markdown；未安装 `python-docx` 时自动退化为 Markdown 下载，不阻塞主流程；
+- 导出内容与案件档案逐字一致，不做二次排版或补写；案件工作台每条文书旁都有「导出 Word」入口。
+
 ### 主张组合与风险评分
 
 `src/strategy.py` 在案件档案之上做只读汇总，不产生任何新金额：
@@ -245,6 +256,29 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 - **下一步动作**：由风险因素生成，时效类动作置顶，最多 5 条。
 
 接口 `GET /api/cases/{case_id}/strategy` 只读，不落库、不产生新版本。
+
+### Agent 直接操作案件
+
+`src/tools.py` 在原有工具之外新增三个案件工具，让 Agent 和案件工作台共用同一套确定性内核：
+
+| 工具 | 作用 | 边界 |
+|---|---|---|
+| `analyze_case` | 把用户原话登记成结构化案件：焦点、要件、期限、金额、待补事实 | 事实固定为用户原话（Agent 循环会覆盖模型传参并剔除附带的合同全文），内层不再调模型 |
+| `case_strategy` | 按 `case_id` 取主张组合、风险评分与可主张区间 | 只读汇总，互斥救济不相加 |
+| `generate_document` | 按 `case_id` 生成并保存四类文书 | 金额/法条只取自案件，缺事实写「待补充」 |
+
+用户描述纠纷并问「能主张多少」时，Agent 会按 `analyze_case → case_strategy` 的顺序执行；
+要材料时再调 `generate_document`，生成的文书可在工作台一键导出 Word。
+
+### 演示数据
+
+`tools/seed_demo_cases.py` 提供 5 个可复现的虚构案例（违法解除、未签合同二倍工资、三类加班、
+违法试用期、欠薪被迫解除），全部走确定性分析，标题统一带「【演示】」前缀：
+
+```bash
+python tools/seed_demo_cases.py           # 已存在则按标题跳过，可重复执行
+python tools/seed_demo_cases.py --reset   # 先删除演示案件再重建
+```
 
 ### 持久化与续办
 
@@ -265,6 +299,7 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 | POST | `/api/cases/{case_id}/rollback/{version}` | 回滚（追加新版本） |
 | POST | `/api/cases/{case_id}/evidence` | 更新证据持有状态并重算要件与金额 |
 | POST | `/api/cases/{case_id}/documents` | 生成证据清单 / 仲裁申请书 / 被迫解除通知书 / 催告函 |
+| GET | `/api/cases/{case_id}/documents/{document_id}/export` | 导出文书（`format=docx` 默认 / `md`） |
 
 ## 架构
 
@@ -287,8 +322,9 @@ src/case_model.py   案件聚合根：事实（含出处）、焦点、要件、
 src/case_analysis.py 事实抽取（正则 + 模型）→ 焦点实例化 → 期限/金额 → 缺口与追问
 src/case_store.py   案件落库与版本快照（SQLite，本地 data/cases/）
 src/documents.py    证据清单与结构化仲裁申请书（金额/法条只取自案件档案）
+src/docx_export.py  文书导出为 Word（Markdown 子集解析，缺依赖时退化为 Markdown）
 src/strategy.py     主张组合、互斥择一、风险评分与可主张区间（只读汇总）
-src/tools.py       Agent 工具实现 + function calling schema（登记执行计划 / 查法条 / 审合同 / 算赔偿 / 写仲裁申请书）
+src/tools.py       Agent 工具实现 + function calling schema（计划 / 查法条 / 审合同 / 算赔偿 / 案件分析 / 策略 / 文书）
    ▼
 app.py             Streamlit 界面（评测复现用）
 main.py            FastAPI 后端（Web 版唯一入口）
@@ -298,7 +334,7 @@ main.py            FastAPI 后端（Web 版唯一入口）
   ├─ /api/transcribe                                    语音录音转文字（服务端 ASR，音频不落盘）
   ├─ /api/cases/*                                       案件分析/续办/版本/回滚/文书（api/cases.py）
   └─ api/review_stream.py, api/agent.py                 流式编排层（不改动已评测的 src/review.py）
-frontend/          Next.js 前端（App Router 5 页面，fetch 流式解析 SSE，拍照上传 + 语音输入/朗读）
+frontend/          Next.js 前端（App Router 6 页面，fetch 流式解析 SSE，拍照上传 + 语音输入/朗读）
   ├─ components/   可复用组件（风险卡 memo、统计卡、执行计划、引用列表、语音、富文本）
   └─ error.tsx / global-error.tsx / loading.tsx        错误边界与加载骨架
 ```
@@ -338,6 +374,12 @@ python eval/test_cases_api.py
 python eval/test_case_core.py
 python eval/test_strategy.py
 python eval/test_compensation_scenarios.py
+python eval/test_documents_export.py
+python eval/test_case_tools.py
+python eval/test_seed_demo.py
+
+# 写入演示案件（可重复执行，--reset 重建）
+python tools/seed_demo_cases.py
 ```
 
 ### Web 版（FastAPI + Next.js）

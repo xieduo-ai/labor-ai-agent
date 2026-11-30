@@ -29,6 +29,7 @@ from api.cases import (  # noqa: E402
     analyze,
     create_document,
     delete_case,
+    export_document_file,
     get_case,
     list_cases,
     list_versions,
@@ -110,6 +111,17 @@ def main() -> int:
     after = get_case(case_id)["case"]
     check(len(after["documents"]) == 1 and after["status"] == "documented",
           "文书已挂载且状态为 documented")
+
+    print("\n[4.2] 导出文书")
+    doc_id = doc_payload["document"]["document_id"]
+    exported = export_document_file(case_id, doc_id, "docx")
+    check(exported.body[:2] == b"PK", "Word 导出返回 docx 二进制")
+    check("attachment" in exported.headers.get("content-disposition", ""),
+          "以附件形式下载")
+    exported_md = export_document_file(case_id, doc_id, "md")
+    check(exported_md.body.decode("utf-8").startswith("# 劳动人事争议仲裁申请书"),
+          "Markdown 导出与文书内容一致")
+    expect_http(404, lambda: export_document_file(case_id, "doc_missing"), "导出不存在的文书报 404")
 
     print("\n[4.5] 更新证据状态")
     ev = update_evidence(case_id, EvidenceRequest(evidence={"termination_notice": "possessed"}))

@@ -208,7 +208,11 @@ def extract_slots(text: str) -> dict[str, dict]:
     if m:
         out["start_date"] = _slot(re.sub(r"\s", "", m.group(1)), m.group(0))
 
-    m = re.search(rf"({_DATE})\s*(?:被)?(?:辞退|解除|离职|终止)", t)
+    # 日期与解除动词之间常夹着「被无理由」「被公司违法」等修饰，
+    # 允许同一句内隔几个字，但不能跨标点，避免把别的日期当解除日。
+    m = re.search(
+        rf"({_DATE})\s*[^，。；！？\n]{{0,8}}?(?:辞退|解除|离职|终止|开除|裁员|解雇)", t
+    )
     if m:
         out["separation_date"] = _slot(re.sub(r"\s", "", m.group(1)), m.group(0))
 
