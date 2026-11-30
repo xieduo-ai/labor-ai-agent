@@ -76,6 +76,7 @@ eval/qa_set.bench.jsonl     20 题对照集（法理排序开关配对测量）
 eval/test_legal_rank.py     法理排序闭集约束测试（不调模型）
 eval/test_source_priority.py 来源优先级/同条互斥规则测试（不调模型）
 eval/test_retrieval_fallback.py 模型服务故障降级测试（不调模型）
+eval/test_termination_routing.py 解除情形路由、0 补偿抑制 2N、起诉期限（不调模型）
 eval/test_case_analysis.py 案件链路：事实 → 焦点 → 要件/期限/金额（不调模型）
 eval/test_case_store.py    落库、版本、回滚、续办（不调模型）
 eval/test_documents.py     证据清单与仲裁申请书（不调模型）
@@ -224,6 +225,9 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 - **金额只由计算器产生**：`case_analysis` 只负责组装入参，金额一律调用 `compensation.calc_compensation`；事实不够就算不出来，直接转为缺口与追问，模型不参与算数。
 - **缺口不猜**：必需事实缺失时焦点状态为 `partial / candidate`，输出缺失清单和下一步问题，不补默认值。
 - **互斥救济不相加**：违法解除 2N、协商解除 N 等属于同一组（`termination_remedy`），只择一列明，其余进「救济方案说明」。
+- **解除场景动态路由**：经济补偿焦点的金额场景不写死，按 `termination_reason` 由 `src/termination.py::classify_termination` 闭集分类（不能胜任 / 客观情况变化 / 经济性裁员 / 试用期不符合 / 严重违纪 → 对应场景，未命中兜底协商解除）；第40条情形未提前30日通知自动加1个月代通知金（N+1），仍由计算器产生。
+- **0 补偿可达**：第39条合法解除（严重违纪、试用期不符合录用条件等）金额明确为 0，同时抑制违法解除 2N（焦点标 `excluded`、不计入主方案），避免把合法解除误算成赔偿；若证据不足则提示可主张 2N，但金额仍待证据支撑。
+- **起诉期限**：仲裁时效焦点带出「不服裁决起诉 15 天」（`suit_after_award_15d`），缺裁决书送达日时为 `unknown` 并提示补充，不猜日期。
 - **期限口径固定**：期间开始当日不计入、最后一日遇休息日或节假日顺延、中止需显式传入，统一由 `src/deadlines.py` 计算。
 - **时间线与医疗期同样是推导**：关键日期事实自动生成按日排序的时间线；医疗期按累计工龄和本单位工龄由 `medical_period_months` 计算，且只在本案涉及医疗期焦点时派生，不给无关案件塞事实。
 

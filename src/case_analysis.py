@@ -49,6 +49,7 @@ from src.deadlines import RULES, compute, medical_period_months
 from src.fact_slots import extract_slots
 from src.issue_taxonomy import ARB, ISSUES, JI1, IssueSpec, match_issues
 from src.llm import chat
+from src.termination import classify_termination, is_legal_no_compensation
 
 # ---------- 事实目录 ----------
 
@@ -497,6 +498,35 @@ def _quote_in_text(quote: str, text: str) -> bool:
     return bool(q) and q in t
 
 
+# 单位单方解除/终止动词（不含「辞职/离职」，那是劳动者主动，归被迫解除路径）。
+_TERMINATION_VERB_RE = re.compile(r"(?:辞退|开除|解雇|解除|终止|裁员)")
+
+
+def _extract_termination_reason(text: str) -> tuple[str, str] | None:
+    """从叙述中抽取解除理由的上下文窗口，供场景分类器使用；抽不到返回 None。
+
+    做法：找到第一个解除动词，截取它前后各一段（不跨标点）作为理由窗口，
+    让 classify_termination 在窗口里匹配关键词。窗口是原文的真子串，所以
+    verified=True 成立——不凭空生成理由。没有解除动词时返回 None，避免给
+    纯欠薪/未签合同案件硬塞一个解除理由。
+    """
+    t = text or ""
+    m = _TERMINATION_VERB_RE.search(t)
+    if not m:
+        return None
+    start, end = m.start(), m.end()
+    # 向左扩到最近的句读标点，最多 16 字；向右扩到句读标点，最多 6 字
+    left = t[max(0, start - 16):start]
+    right = t[end:end + 6]
+    left = re.split(r"[，。；！？\n]", left)[-1]
+    right = re.split(r"[，。；！？\n]", right)[0]
+    window = (left + m.group(0) + right).strip()
+    window = re.sub(r"\s+", "", window)
+    if len(window) < 2:
+        return None
+    return window, window
+
+
 def _merge_regex_facts(case: Case, text: str) -> None:
     try:
         slots = extract_slots(text or "")
@@ -514,6 +544,18 @@ def _merge_regex_facts(case: Case, text: str) -> None:
             source="rule", quote=item.get("evidence", ""),
             status=FactStatus.STATED, verified=True,
         )
+
+    # 解除理由用于路由金额场景；只在尚未由显式事实/模型给出时用正则兜底，
+    # 且理由片段必须来自原文（verified=True），不凭空生成。
+    if "termination_reason" not in case.facts:
+        extracted = _extract_termination_reason(text or "")
+        if extracted:
+            reason, quote = extracted
+            _set_fact(
+                case, "termination_reason", reason,
+                source="rule", quote=quote,
+                status=FactStatus.STATED, verified=True,
+            )
 
 
 def _merge_llm_facts(case: Case, text: str, raw: dict[str, dict], keys: list[str]) -> None:
@@ -676,6 +718,10 @@ def _calc_required_facts(scenario: str | None) -> set[str]:
         "incompetent": {"monthly_wage", "work_years"},
         "objective": {"monthly_wage", "work_years"},
         "medical": {"monthly_wage", "work_years"},
+        # 第 39 条合法解除无补偿：仍需工资与工龄，用于在 breakdown 里给出
+        # 「若违法解除则 2N」的对照金额，否则只能给一个光秃秃的 0。
+        "probation_fail": {"monthly_wage", "work_years"},
+        "serious_violation": {"monthly_wage", "work_years"},
         "double_wage": {"monthly_wage", "unsigned_months"},
         "annual_leave": {"monthly_wage", "leave_days"},
         "overtime": {"monthly_wage"},
@@ -703,10 +749,9 @@ def _calc_ready(scenario: str | None, facts: dict[str, Fact]) -> bool:
     if not scenario:
         return False
     has = lambda k: _has(facts, k)  # noqa: E731
-    if scenario in ("illegal", "maternity", "negotiate", "layoff", "incompetent", "objective", "medical"):
+    if scenario in ("illegal", "maternity", "negotiate", "layoff", "incompetent", "objective",
+                    "medical", "probation_fail", "serious_violation"):
         return has("monthly_wage") and has("work_years")
-    if scenario in ("probation_fail", "serious_violation"):
-        return False
     if scenario == "double_wage":
         return has("monthly_wage") and has("unsigned_months")
     if scenario == "annual_leave":
@@ -745,8 +790,24 @@ def _calc_kwargs(facts: dict[str, Fact]) -> dict[str, Any]:
     return kwargs
 
 
+# 这些焦点的金额场景不由 IssueSpec 写死，而是按用户陈述的解除理由动态选择：
+# severance 要在 negotiate / incompetent / objective / layoff / probation_fail /
+# serious_violation 之间路由，否则不能胜任、经济性裁员、严重违纪等已实现的
+# 计算器永远不会被触发。
+DYNAMIC_SCENARIO_ISSUES = frozenset({"severance"})
+
+
+def _resolve_scenario(spec: IssueSpec, facts: dict[str, Fact]) -> str | None:
+    """决定本焦点用哪个 compensation 场景；非动态焦点直接用 spec.calc_scenario。"""
+    if spec.key not in DYNAMIC_SCENARIO_ISSUES:
+        return spec.calc_scenario
+    reason = facts.get("termination_reason")
+    reason_text = str(reason.value) if reason is not None else ""
+    return classify_termination(reason_text, default=spec.calc_scenario or "negotiate")
+
+
 def _instantiate_amount(spec: IssueSpec, facts: dict[str, Fact], issue_id: str) -> tuple[Amount | None, str | None]:
-    scenario = spec.calc_scenario
+    scenario = _resolve_scenario(spec, facts)
     if not _calc_ready(scenario, facts):
         return None, None
     kwargs = _calc_kwargs(facts)
@@ -832,6 +893,25 @@ def _instantiate_issue(
     amount, amount_warning = _instantiate_amount(spec, facts, spec.key)
     if amount_warning:
         warnings.append(amount_warning)
+
+    # 合法解除（第 39 条：严重违纪 / 试用期不符合录用条件）不构成违法解除：
+    # 抑制 2N 金额并把焦点标为不适用，避免策略层把 2N 当成主方案误导用户。
+    # 是否真的合法仍取决于单位能否举证——结论里会提示「证据不足可转 2N」。
+    reason_fact = facts.get("termination_reason")
+    reason_text = str(reason_fact.value) if reason_fact is not None else ""
+    suppressed_illegal = (
+        spec.key == "illegal_termination" and is_legal_no_compensation(reason_text)
+    )
+    if suppressed_illegal:
+        amount = None
+        for el in elements:
+            if el.key == "illegality":
+                el.status = ElementStatus.MISSING
+                el.finding = (
+                    "解除理由属《劳动合同法》第39条合法解除情形，不满足违法解除要件；"
+                    "若单位无法举证证明该理由或程序违法，则可能转为违法解除（2N）。"
+                )
+
     if amount:
         case.add_amount(amount)
 
@@ -841,7 +921,9 @@ def _instantiate_issue(
         deadlines.append(deadline)
 
     required_elements = [e for e in elements if e.required]
-    if not any(_has(facts, k) for k in required_keys):
+    if suppressed_illegal:
+        issue_status = IssueStatus.EXCLUDED
+    elif not any(_has(facts, k) for k in required_keys):
         issue_status = IssueStatus.CANDIDATE
     elif missing:
         issue_status = IssueStatus.PARTIAL
@@ -867,7 +949,13 @@ def _instantiate_issue(
         missing_facts=missing,
         notes=spec.note,
     )
-    if missing:
+    if suppressed_illegal:
+        issue.conclusion = (
+            "按你陈述的解除理由（严重违纪 / 试用期不符合录用条件），属《劳动合同法》第39条"
+            "合法解除，单位无需支付经济补偿，也不构成违法解除（2N）。若单位无法举证证明该"
+            "解除理由或解除程序违法，你仍可主张违法解除赔偿金。"
+        )
+    elif missing:
         issue.conclusion = "暂不能下结论，还缺：" + "、".join(_label(k) for k in missing) + "。"
     elif amount:
         issue.conclusion = f"按现有事实，{amount.label}约 ¥{amount.result:,.0f}；最终以证据和当地裁审口径为准。"
