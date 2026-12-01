@@ -37,6 +37,17 @@ TERMINATION_SCENARIO_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 # 违法解除(2N)焦点不应作为可主张主方案。
 NO_COMPENSATION_SCENARIOS = frozenset({"probation_fail", "serious_violation"})
 
+# 场景 → 解除类型事实的表述。仅用于把用户已陈述的理由落成 termination_type
+# 事实（标 DERIVED），避免出现「已判定为不能胜任解除、却又追问解除类型」的矛盾。
+# 不含 negotiate 兜底：理由没命中任何关键词时不能替用户认定解除类型。
+SCENARIO_TYPE_LABELS: dict[str, str] = {
+    "probation_fail": "试用期被证明不符合录用条件（第39条第1项）",
+    "serious_violation": "严重违反规章制度等（第39条）",
+    "incompetent": "不能胜任工作，经培训或调岗仍不能胜任（第40条第2项）",
+    "objective": "客观情况发生重大变化（第40条第3项）",
+    "layoff": "经济性裁员（第41条）",
+}
+
 
 def classify_termination(reason: str | None, *, default: str = "negotiate") -> str:
     """把解除理由文本映射到 compensation 场景名；未命中返回 default。"""
@@ -45,6 +56,15 @@ def classify_termination(reason: str | None, *, default: str = "negotiate") -> s
         if any(kw in text for kw in keywords):
             return scenario
     return default
+
+
+def termination_type_label(reason: str | None) -> str | None:
+    """把已陈述的解除理由落成解除类型事实；未命中具体情形时返回 None（不认定）。"""
+    text = str(reason or "")
+    for scenario, keywords in TERMINATION_SCENARIO_RULES:
+        if any(kw in text for kw in keywords):
+            return SCENARIO_TYPE_LABELS.get(scenario)
+    return None
 
 
 def is_legal_no_compensation(reason: str | None) -> bool:

@@ -49,7 +49,11 @@ from src.deadlines import RULES, compute, medical_period_months
 from src.fact_slots import extract_slots
 from src.issue_taxonomy import ARB, ISSUES, JI1, IssueSpec, match_issues
 from src.llm import chat
-from src.termination import classify_termination, is_legal_no_compensation
+from src.termination import (
+    classify_termination,
+    is_legal_no_compensation,
+    termination_type_label,
+)
 
 # ---------- 事实目录 ----------
 
@@ -627,6 +631,22 @@ def _derive_facts(case: Case, needed_keys: set[str] | None = None) -> None:
         notice = facts["written_notice"].value
         if isinstance(notice, bool):
             _set_fact(case, "advance_notice", not notice, source="rule", status=FactStatus.DERIVED)
+    # 解除类型：已从用户原话判定出具体情形时，落成事实，避免重复追问。
+    # 只在本案确实涉及 severance 焦点时才派生，且不覆盖用户/模型给出的事实。
+    if (
+        needed_keys
+        and "termination_type" in needed_keys
+        and not _has(facts, "termination_type")
+        and _has(facts, "termination_reason")
+    ):
+        reason_text = str(facts["termination_reason"].value)
+        type_label = termination_type_label(reason_text)
+        if type_label:
+            _set_fact(
+                case, "termination_type", type_label,
+                source="rule", quote=f"按你陈述的解除理由：{reason_text}",
+                status=FactStatus.DERIVED,
+            )
     # 医疗期：只在本案确实涉及医疗期焦点时派生，避免给无关案件塞事实
     if needed_keys and "medical_period" in needed_keys and not _has(facts, "medical_period"):
         total_years = facts["total_work_years"].value if _has(facts, "total_work_years") else None
@@ -958,7 +978,11 @@ def _instantiate_issue(
     elif missing:
         issue.conclusion = "暂不能下结论，还缺：" + "、".join(_label(k) for k in missing) + "。"
     elif amount:
-        issue.conclusion = f"按现有事实，{amount.label}约 ¥{amount.result:,.0f}；最终以证据和当地裁审口径为准。"
+        if float(amount.result or 0) == 0:
+            # 合法解除无补偿：不输出「约 ¥0」，避免把「不适用」显示成金额。
+            issue.conclusion = f"{amount.label}；最终以证据和当地裁审口径为准。"
+        else:
+            issue.conclusion = f"按现有事实，{amount.label}约 ¥{amount.result:,.0f}；最终以证据和当地裁审口径为准。"
     else:
         issue.conclusion = "必要事实已具备，但金额或法律适用仍需结合证据复核。"
     return issue, deadlines, amount, warnings

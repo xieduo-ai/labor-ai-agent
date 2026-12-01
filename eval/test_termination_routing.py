@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.case_analysis import _extract_termination_reason, analyze_case  # noqa: E402
 from src.compensation import SCENARIOS  # noqa: E402
+from src.documents import build_arbitration_application, build_demand_letter  # noqa: E402
 from src.issue_taxonomy import ISSUES  # noqa: E402
 from src.strategy import build_strategy  # noqa: E402
 from src.termination import (  # noqa: E402
@@ -156,7 +158,42 @@ def main() -> int:
           "缺裁决书日期时期限为 unknown（提示补充）",
           str(suit2.status.value if suit2 else None))
 
-    print("\n[7] 防回归：所有金额场景都有入口，无死代码")
+    print("\n[7] 解除类型事实派生，不重复追问")
+    derived = analyze_case(
+        "", facts=dict(BASE_FACTS, termination_reason="不能胜任工作"),
+        use_llm=False, issue_keys=["severance"],
+    ).case
+    tt = derived.facts.get("termination_type")
+    sev = _issue(derived, "severance")
+    check(tt is not None and "第40条第2项" in str(tt.value),
+          "不能胜任 → termination_type 派生为第40条第2项", str(tt.value if tt else None))
+    check(sev is not None and sev.status.value == "supported",
+          "派生解除类型后 severance 达到 supported", sev.status.value if sev else None)
+    check(bool(tt and tt.provenance.source == "rule"), "派生来源标为 rule",
+          tt.provenance.source if tt else None)
+    unknown = analyze_case(
+        "", facts=dict(BASE_FACTS, termination_reason="无理由辞退"),
+        use_llm=False, issue_keys=["severance"],
+    ).case
+    check("termination_type" not in unknown.facts, "理由不明确时不替用户认定解除类型")
+
+    print("\n[8] 合法解除文书不写「0 元」请求")
+    zero_case = analyze_case(
+        "", facts=dict(BASE_FACTS, termination_reason="严重违纪"),
+        use_llm=False, issue_keys=["illegal_termination", "severance"],
+    ).case
+    zero_pat = re.compile(r"(?<![\d,])0(?:\.00)?元")
+    for label, doc in (
+        ("仲裁申请书", build_arbitration_application(zero_case)),
+        ("催告函", build_demand_letter(zero_case)),
+    ):
+        lines = [ln for ln in doc.content.split("\n") if zero_pat.search(ln)]
+        check(not lines, f"{label}不含 0 元请求行", str(lines))
+    arb = build_arbitration_application(zero_case).content
+    check("无经济补偿" in arb and "救济方案说明" in arb,
+          "仲裁申请书说明合法解除无补偿")
+
+    print("\n[9] 防回归：所有金额场景都有入口，无死代码")
     referenced = {s.calc_scenario for s in ISSUES.values() if s.calc_scenario}
     reachable = referenced | set(all_scenarios())
     dead = sorted(set(SCENARIOS) - reachable)

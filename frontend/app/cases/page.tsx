@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errMessage } from "@/lib/api";
 import {
@@ -18,29 +19,26 @@ import {
   type CaseStrategy,
   type VersionItem,
 } from "@/lib/cases";
-import { DocumentPanel } from "@/components/cases/DocumentPanel";
+import { CaseForm, type CaseFormValues } from "@/components/cases/CaseForm";
+import { CaseSidebar } from "@/components/cases/CaseSidebar";
+import { DeadlineList } from "@/components/cases/DeadlineList";
+import { AmountList } from "@/components/cases/AmountList";
+import { EvidencePanel } from "@/components/cases/EvidencePanel";
+import { VersionList } from "@/components/cases/VersionList";
 import { IssueCard } from "@/components/cases/IssueCard";
-import { StrategyPanel } from "@/components/cases/StrategyPanel";
-import {
-  Badge,
-  Card,
-  CASE_STATUS,
-  DEADLINE_STATUS,
-  EVIDENCE_STATUS,
-  metaOf,
-  money,
-} from "@/components/cases/shared";
+import { Badge, Card, CASE_STATUS } from "@/components/cases/shared";
 
-interface CaseForm {
-  text: string;
-  wage: string;
-  years: string;
-  start: string;
-  end: string;
-  region: string;
-}
+// 文书与策略面板在首屏之下，按需加载，减少首屏 JS。
+const DocumentPanel = dynamic(
+  () => import("@/components/cases/DocumentPanel").then((m) => m.DocumentPanel),
+  { ssr: false, loading: () => <div className="text-[11.5px] text-white/35">文书面板加载中…</div> }
+);
+const StrategyPanel = dynamic(
+  () => import("@/components/cases/StrategyPanel").then((m) => m.StrategyPanel),
+  { ssr: false, loading: () => <div className="text-[11.5px] text-white/35">策略面板加载中…</div> }
+);
 
-const EMPTY_FORM: CaseForm = {
+const EMPTY_FORM: CaseFormValues = {
   text: "",
   wage: "",
   years: "",
@@ -49,34 +47,9 @@ const EMPTY_FORM: CaseForm = {
   region: "",
 };
 
-const inputClass =
-  "w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[12.5px] text-white outline-none placeholder:text-white/30 focus:border-amber-400/50";
-
 function factText(record: CaseRecord | null, key: string): string {
   const value = record?.facts?.[key]?.value;
   return value == null ? "" : String(value);
-}
-
-function InfoList({
-  title,
-  items,
-  tone,
-}: {
-  title: string;
-  items: string[];
-  tone: "amber" | "blue";
-}) {
-  const cls = tone === "amber" ? "text-amber-300/85" : "text-sky-300/85";
-  return (
-    <div>
-      <div className="text-[11px] font-medium tracking-wide text-white/45">{title}</div>
-      <ul className={`mt-1 space-y-1 text-[11.5px] leading-relaxed ${cls}`}>
-        {items.map((item, i) => (
-          <li key={i}>· {item}</li>
-        ))}
-      </ul>
-    </div>
-  );
 }
 
 export default function CasesPage() {
@@ -91,7 +64,7 @@ export default function CasesPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [analysis, setAnalysis] = useState<CaseAnalysisResponse | null>(null);
 
-  const [form, setForm] = useState<CaseForm>(EMPTY_FORM);
+  const [form, setForm] = useState<CaseFormValues>(EMPTY_FORM);
   const [formOpen, setFormOpen] = useState(true);
   const [useLlm, setUseLlm] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -343,80 +316,20 @@ export default function CasesPage() {
   const selectedItem = items.find((item) => item.case_id === selectedId);
   const currentVersion =
     versions[0]?.version ?? selectedItem?.version ?? analysis?.saved?.version ?? null;
+  const terminationType = factText(caseData, "termination_type");
 
   return (
     <div className="flex flex-1 flex-col bg-[#081020] text-white lg:flex-row">
-      <aside className="w-full shrink-0 border-b border-white/10 bg-[#0a1424] px-4 py-5 lg:w-[320px] lg:border-b-0 lg:border-r">
-        <div className="flex items-center justify-between">
-          <h1 className="text-[15px] font-semibold tracking-wide text-white/90">案件工作台</h1>
-          <span className="text-[10.5px] text-white/35">{items.length} 个案件</span>
-        </div>
-
-        <div className="mt-4 flex gap-2">
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void refreshList(query);
-            }}
-            placeholder="搜索标题 / 地区"
-            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[12.5px] text-white outline-none placeholder:text-white/30 focus:border-amber-400/50"
-          />
-          <button
-            type="button"
-            onClick={() => void refreshList(query)}
-            disabled={listLoading}
-            className="shrink-0 rounded-lg border border-white/15 px-3 py-2 text-[12px] text-white/65 transition-colors hover:border-white/30 hover:text-white/90 disabled:opacity-40"
-          >
-            {listLoading ? "刷新中" : "刷新"}
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={startNew}
-          className="mt-2 w-full rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[12.5px] font-medium text-amber-300 transition-colors hover:bg-amber-400/20"
-        >
-          新建案件
-        </button>
-
-        <div className="mt-4 space-y-2 lg:max-h-[calc(100vh-15rem)] lg:overflow-y-auto lg:pr-1">
-          {!listLoading && items.length === 0 && (
-            <div className="rounded-xl border border-dashed border-white/10 p-4 text-[11.5px] leading-relaxed text-white/35">
-              暂无案件。点击「新建案件」，描述事实后由后端分析并保存。
-            </div>
-          )}
-          {items.map((item) => {
-            const active = item.case_id === selectedId;
-            return (
-              <button
-                key={item.case_id}
-                type="button"
-                onClick={() => selectCase(item.case_id)}
-                className={`w-full rounded-xl border p-3 text-left transition-colors ${
-                  active
-                    ? "border-amber-400/40 bg-amber-400/[0.08]"
-                    : "border-white/10 bg-white/[0.03] hover:border-white/20"
-                }`}
-              >
-                <div className="flex items-start gap-2">
-                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-white/85">
-                    {item.title}
-                  </span>
-                  <Badge tone={item.status === "documented" ? "green" : "gray"}>
-                    {CASE_STATUS[item.status] ?? item.status}
-                  </Badge>
-                </div>
-                <div className="mt-1.5 text-[10.5px] text-white/40">
-                  焦点 {item.summary.issues} · 金额 {item.summary.amounts} · 紧急期限{" "}
-                  {item.summary.urgent}
-                </div>
-                <div className="mt-1 text-[10px] text-white/30">{item.updated_at}</div>
-              </button>
-            );
-          })}
-        </div>
-      </aside>
+      <CaseSidebar
+        items={items}
+        query={query}
+        listLoading={listLoading}
+        selectedId={selectedId}
+        onQueryChange={setQuery}
+        onRefresh={() => void refreshList(query)}
+        onSelect={selectCase}
+        onNew={startNew}
+      />
 
       <main className="min-w-0 flex-1">
         <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
@@ -456,6 +369,7 @@ export default function CasesPage() {
                       {CASE_STATUS[caseData.status] ?? caseData.status}
                     </Badge>
                     {currentVersion != null && <Badge tone="blue">v{currentVersion}</Badge>}
+                    {terminationType && <Badge tone="amber">解除情形：{terminationType}</Badge>}
                   </div>
                   <div className="mt-1.5 text-[11px] text-white/40">
                     {caseData.region && <>地区 {caseData.region} · </>}
@@ -486,159 +400,19 @@ export default function CasesPage() {
             </section>
           )}
 
-          <section className="rounded-2xl border border-white/10 bg-white/5 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[13px] font-medium tracking-wide text-white/80">
-                {caseData ? "续办 / 补充事实" : "案件分析"}
-              </h2>
-              {caseData && formOpen && (
-                <button
-                  type="button"
-                  onClick={() => setFormOpen(false)}
-                  className="text-[11px] text-white/40 hover:text-white/70"
-                >
-                  收起
-                </button>
-              )}
-            </div>
-
-            {!formOpen && caseData ? (
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                <p className="text-[12px] leading-relaxed text-white/45">
-                  在已有案件上补充新事实，焦点、金额与文书会沿用。
-                </p>
-                <button
-                  type="button"
-                  onClick={openContinue}
-                  className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-[11.5px] font-medium text-amber-300 transition-colors hover:bg-amber-400/20"
-                >
-                  续办 / 补充事实
-                </button>
-              </div>
-            ) : (
-              <div className="mt-3 space-y-3">
-                <div>
-                  <label
-                    htmlFor="case-text"
-                    className="text-[11.5px] font-medium text-white/55"
-                  >
-                    案件叙述
-                  </label>
-                  <textarea
-                    id="case-text"
-                    value={form.text}
-                    onChange={(e) => setForm((prev) => ({ ...prev, text: e.target.value }))}
-                    rows={4}
-                    placeholder="例如：我在某公司工作 3 年，月薪 8000 元，2025 年 1 月 1 日公司以「末位淘汰」为由将我辞退，未提前通知，也未支付任何补偿。"
-                    className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[12.5px] leading-relaxed text-white outline-none placeholder:text-white/25 focus:border-amber-400/50"
-                  />
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <div>
-                    <label htmlFor="case-wage" className="text-[11.5px] font-medium text-white/55">
-                      月薪（元）
-                    </label>
-                    <input
-                      id="case-wage"
-                      type="number"
-                      value={form.wage}
-                      onChange={(e) => setForm((prev) => ({ ...prev, wage: e.target.value }))}
-                      placeholder="例如 8000"
-                      className={`mt-1 ${inputClass}`}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="case-years" className="text-[11.5px] font-medium text-white/55">
-                      工作年限（年）
-                    </label>
-                    <input
-                      id="case-years"
-                      type="number"
-                      step="0.5"
-                      value={form.years}
-                      onChange={(e) => setForm((prev) => ({ ...prev, years: e.target.value }))}
-                      placeholder="例如 3"
-                      className={`mt-1 ${inputClass}`}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="case-region" className="text-[11.5px] font-medium text-white/55">
-                      地区
-                    </label>
-                    <input
-                      id="case-region"
-                      type="text"
-                      value={form.region}
-                      onChange={(e) => setForm((prev) => ({ ...prev, region: e.target.value }))}
-                      placeholder="例如 北京"
-                      className={`mt-1 ${inputClass}`}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="case-start" className="text-[11.5px] font-medium text-white/55">
-                      入职日期
-                    </label>
-                    <input
-                      id="case-start"
-                      type="date"
-                      value={form.start}
-                      onChange={(e) => setForm((prev) => ({ ...prev, start: e.target.value }))}
-                      className={`mt-1 ${inputClass}`}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="case-end" className="text-[11.5px] font-medium text-white/55">
-                      解除日期
-                    </label>
-                    <input
-                      id="case-end"
-                      type="date"
-                      value={form.end}
-                      onChange={(e) => setForm((prev) => ({ ...prev, end: e.target.value }))}
-                      className={`mt-1 ${inputClass}`}
-                    />
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 text-[12px] text-white/60">
-                  <input
-                    type="checkbox"
-                    checked={useLlm}
-                    onChange={(e) => setUseLlm(e.target.checked)}
-                    className="accent-amber-400"
-                  />
-                  调用模型抽取事实（关闭则只用规则与关键词）
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => void runAnalysis()}
-                  disabled={analyzing}
-                  className="w-full rounded-lg bg-amber-400 py-2.5 text-[13px] font-semibold text-[#081020] transition-opacity hover:opacity-90 disabled:opacity-50 sm:w-auto sm:px-8"
-                >
-                  {analyzing ? "分析中…" : "分析并保存"}
-                </button>
-              </div>
-            )}
-
-            {analysis &&
-              (analysis.warnings.length > 0 ||
-                analysis.missing_facts.length > 0 ||
-                analysis.next_questions.length > 0) && (
-                <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 md:grid-cols-3">
-                  {analysis.warnings.length > 0 && (
-                    <InfoList title="提示" items={analysis.warnings} tone="amber" />
-                  )}
-                  {analysis.missing_facts.length > 0 && (
-                    <InfoList title="缺失事实" items={analysis.missing_facts} tone="amber" />
-                  )}
-                  {analysis.next_questions.length > 0 && (
-                    <InfoList title="下一步需要确认" items={analysis.next_questions} tone="blue" />
-                  )}
-                </div>
-              )}
-          </section>
+          <CaseForm
+            form={form}
+            onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+            useLlm={useLlm}
+            onUseLlmChange={setUseLlm}
+            analyzing={analyzing}
+            formOpen={formOpen}
+            hasCase={Boolean(caseData)}
+            analysis={analysis}
+            onToggle={() => setFormOpen(false)}
+            onContinue={openContinue}
+            onRun={() => void runAnalysis()}
+          />
 
           {caseData && strategy && <StrategyPanel strategy={strategy} />}
 
@@ -653,115 +427,17 @@ export default function CasesPage() {
           )}
 
           {caseData && caseData.deadlines.length > 0 && (
-            <Card title={`期限（${caseData.deadlines.length}）`}>
-              <div className="space-y-1.5">
-                {caseData.deadlines.map((deadline) => {
-                  const status = metaOf(DEADLINE_STATUS, deadline.status);
-                  const rowTone =
-                    deadline.status === "expired"
-                      ? "border-red-400/25 bg-red-500/[0.06]"
-                      : deadline.status === "urgent"
-                        ? "border-amber-400/25 bg-amber-400/[0.06]"
-                        : "border-white/10 bg-white/[0.03]";
-                  const dayTone =
-                    deadline.status === "expired"
-                      ? "text-red-300"
-                      : deadline.status === "urgent"
-                        ? "text-amber-300"
-                        : "text-white/55";
-                  return (
-                    <div
-                      key={deadline.deadline_id}
-                      className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 ${rowTone}`}
-                    >
-                      <span className="text-[12.5px] text-white/80">{deadline.label}</span>
-                      <Badge tone={status.tone}>{status.label}</Badge>
-                      <span className="ml-auto text-[11.5px] text-white/55">
-                        {deadline.due_date ?? "—"}
-                      </span>
-                      <span className={`w-[96px] text-right text-[11.5px] ${dayTone}`}>
-                        {deadline.days_left == null
-                          ? "天数未知"
-                          : deadline.days_left >= 0
-                            ? `剩余 ${deadline.days_left} 天`
-                            : `已超 ${Math.abs(deadline.days_left)} 天`}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
+            <DeadlineList deadlines={caseData.deadlines} />
           )}
 
-          {caseData && caseData.amounts.length > 0 && (
-            <Card title={`金额（${caseData.amounts.length}）`}>
-              <div className="space-y-3">
-                {caseData.amounts.map((amount) => (
-                  <div
-                    key={amount.amount_id}
-                    className="rounded-xl border border-white/10 bg-white/[0.03] p-3"
-                  >
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <span className="text-[12.5px] text-white/80">{amount.label}</span>
-                      <span className="text-[15px] font-semibold text-amber-300">
-                        {money(amount.result)}
-                      </span>
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-white/45">{amount.formula}</div>
-                    {amount.breakdown.length > 0 && (
-                      <table className="mt-2 w-full text-left text-[11px]">
-                        <tbody>
-                          {amount.breakdown.map((row, i) => (
-                            <tr key={i} className="border-t border-white/5">
-                              <td className="py-1 pr-3 text-white/55">{row.label}</td>
-                              <td className="py-1 pr-3 text-right text-white/75">{row.value}</td>
-                              <td className="py-1 text-right text-white/30">{row.law}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
+          {caseData && caseData.amounts.length > 0 && <AmountList amounts={caseData.amounts} />}
 
           {caseData && (
-            <Card title="证据">
-              {allEvidence.length === 0 ? (
-                <div className="text-[11.5px] text-white/35">暂无需要核对的证据</div>
-              ) : (
-                <div className="space-y-1.5">
-                  {allEvidence.map((evidence) => {
-                    const status = metaOf(EVIDENCE_STATUS, evidence.status);
-                    const busy = evidenceBusy === evidence.key;
-                    return (
-                      <div
-                        key={evidence.key}
-                        className="flex flex-wrap items-center gap-2 rounded-lg bg-white/[0.03] px-3 py-2"
-                      >
-                        <span className="text-[12px] text-white/75">{evidence.label}</span>
-                        <Badge tone={status.tone}>{status.label}</Badge>
-                        {busy && <span className="text-[10.5px] text-white/35">重算中…</span>}
-                        <select
-                          value={EVIDENCE_STATUS[evidence.status] ? evidence.status : "missing"}
-                          disabled={busy}
-                          onChange={(e) => void changeEvidence(evidence.key, e.target.value)}
-                          className="ml-auto rounded-lg border border-white/10 bg-[#0b1728] px-2 py-1 text-[11px] text-white/75 outline-none focus:border-amber-400/50 disabled:opacity-40"
-                        >
-                          {Object.entries(EVIDENCE_STATUS).map(([key, meta]) => (
-                            <option key={key} value={key}>
-                              {meta.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </Card>
+            <EvidencePanel
+              evidence={allEvidence}
+              busyKey={evidenceBusy}
+              onChange={(key, status) => void changeEvidence(key, status)}
+            />
           )}
 
           {caseData && (
@@ -775,33 +451,10 @@ export default function CasesPage() {
           )}
 
           {caseData && (
-            <Card title="版本">
-              {versions.length === 0 ? (
-                <div className="text-[11.5px] text-white/35">暂无版本记录</div>
-              ) : (
-                <ul className="space-y-1.5">
-                  {versions.map((version) => (
-                    <li
-                      key={version.version}
-                      className="flex flex-wrap items-center gap-2 rounded-lg bg-white/[0.03] px-3 py-2"
-                    >
-                      <span className="text-[12px] font-medium text-white/80">v{version.version}</span>
-                      <span className="text-[11px] text-white/45">{version.action}</span>
-                      <span className="ml-auto text-[10.5px] text-white/30">
-                        {version.created_at}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleRollback(version.version)}
-                        className="rounded border border-white/15 px-2 py-0.5 text-[10.5px] text-white/60 transition-colors hover:border-white/30 hover:text-white/90"
-                      >
-                        回滚到此版本
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
+            <VersionList
+              versions={versions}
+              onRollback={(version) => void handleRollback(version)}
+            />
           )}
         </div>
       </main>

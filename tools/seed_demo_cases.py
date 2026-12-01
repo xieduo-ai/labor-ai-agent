@@ -121,6 +121,35 @@ DEMO_CASES: list[dict] = [
             "paid_amount": 0,
         },
     },
+    {
+        "title": f"{PREFIX}严重违纪被开除——合法解除，0 补偿",
+        "region": "武汉",
+        "text": "公司以我严重违反规章制度为由把我开除，我在公司干了5年，月薪8000，"
+                "2025年1月1日解除劳动合同。",
+        "facts": {
+            "employment_start": "2020-01-01",
+            "termination_date": "2025-01-01",
+            "monthly_wage": 8000,
+            "work_years": 5,
+            "written_contract": True,
+            "termination_reason": "严重违纪",
+        },
+    },
+    {
+        "title": f"{PREFIX}不能胜任且未提前通知——经济补偿 N+1",
+        "region": "武汉",
+        "text": "公司以我不能胜任工作为由辞退我，没有提前30天通知，"
+                "我在公司干了5年，月薪8000，2025年1月1日解除劳动合同。",
+        "facts": {
+            "employment_start": "2020-01-01",
+            "termination_date": "2025-01-01",
+            "monthly_wage": 8000,
+            "work_years": 5,
+            "written_contract": True,
+            "termination_reason": "不能胜任工作，经培训仍不能胜任",
+            "advance_notice": True,
+        },
+    },
 ]
 
 

@@ -77,6 +77,7 @@ eval/test_legal_rank.py     法理排序闭集约束测试（不调模型）
 eval/test_source_priority.py 来源优先级/同条互斥规则测试（不调模型）
 eval/test_retrieval_fallback.py 模型服务故障降级测试（不调模型）
 eval/test_termination_routing.py 解除情形路由、0 补偿抑制 2N、起诉期限（不调模型）
+eval/test_mcp_server.py    MCP Server：stdio 握手、工具调用、金额确定性与缺口不猜（不调模型）
 eval/test_case_analysis.py 案件链路：事实 → 焦点 → 要件/期限/金额（不调模型）
 eval/test_case_store.py    落库、版本、回滚、续办（不调模型）
 eval/test_documents.py     证据清单与仲裁申请书（不调模型）
@@ -274,10 +275,44 @@ data/contracts/            3 份埋坑合同 + 1 份合规示范 + 埋点清单.
 用户描述纠纷并问「能主张多少」时，Agent 会按 `analyze_case → case_strategy` 的顺序执行；
 要材料时再调 `generate_document`，生成的文书可在工作台一键导出 Word。
 
+### MCP Server：把案件内核交给外部 Agent
+
+`mcp_server.py` 用 MCP 2.x 把同一套工具暴露给 Claude Desktop、Cursor、Trae 等 MCP 客户端。
+外部模型只负责理解需求与调用，**金额仍由 `calc_compensation` 产生、法条仍来自闭集**，
+不会出现「外部模型自己算了一个数字」。
+
+```bash
+# stdio（客户端默认方式）
+python mcp_server.py
+
+# streamable-http（远程接入，默认 127.0.0.1:8765）
+MCP_TRANSPORT=streamable-http python mcp_server.py
+```
+
+暴露 8 个工具：`search_law`、`calc_compensation`、`assess_employment_relation`、
+`review_contract`、`analyze_case`、`case_strategy`、`generate_document`、
+`draft_arbitration_letter`。客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "labor-ai": {
+      "command": "E:/Anaconda/envs/laborai/python.exe",
+      "args": ["E:/projects/labor-ai-agent/mcp_server.py"],
+      "env": { "PYTHONPATH": "E:/projects/labor-ai-agent" }
+    }
+  }
+}
+```
+
+`eval/test_mcp_server.py` 会真实拉起 stdio 子进程，完成 `initialize → tools/list → tools/call`
+握手，并断言「N=40000 / 2N=80000 / 缺参数返回 error 而不是 0 元」。
+
 ### 演示数据
 
-`tools/seed_demo_cases.py` 提供 5 个可复现的虚构案例（违法解除、未签合同二倍工资、三类加班、
-违法试用期、欠薪被迫解除），全部走确定性分析，标题统一带「【演示】」前缀：
+`tools/seed_demo_cases.py` 提供 7 个可复现的虚构案例（违法解除、未签合同二倍工资、三类加班、
+违法试用期、欠薪被迫解除、严重违纪合法解除 0 补偿、不能胜任未提前通知 N+1），
+全部走确定性分析，标题统一带「【演示】」前缀：
 
 ```bash
 python tools/seed_demo_cases.py           # 已存在则按标题跳过，可重复执行
@@ -328,7 +363,9 @@ src/case_store.py   案件落库与版本快照（SQLite，本地 data/cases/）
 src/documents.py    证据清单与结构化仲裁申请书（金额/法条只取自案件档案）
 src/docx_export.py  文书导出为 Word（Markdown 子集解析，缺依赖时退化为 Markdown）
 src/strategy.py     主张组合、互斥择一、风险评分与可主张区间（只读汇总）
+src/termination.py  解除理由闭集分类（第39/40/41条场景）与「合法解除无补偿」判定
 src/tools.py       Agent 工具实现 + function calling schema（计划 / 查法条 / 审合同 / 算赔偿 / 案件分析 / 策略 / 文书）
+mcp_server.py      MCP Server：把同一套工具以 MCP 协议暴露给外部 Agent（stdio / streamable-http）
    ▼
 app.py             Streamlit 界面（评测复现用）
 main.py            FastAPI 后端（Web 版唯一入口）
@@ -339,9 +376,14 @@ main.py            FastAPI 后端（Web 版唯一入口）
   ├─ /api/cases/*                                       案件分析/续办/版本/回滚/文书（api/cases.py）
   └─ api/review_stream.py, api/agent.py                 流式编排层（不改动已评测的 src/review.py）
 frontend/          Next.js 前端（App Router 6 页面，fetch 流式解析 SSE，拍照上传 + 语音输入/朗读）
-  ├─ components/   可复用组件（风险卡 memo、统计卡、执行计划、引用列表、语音、富文本）
+  ├─ components/cases/  案件工作台组件（侧栏、表单、焦点、期限、金额、证据、版本、文书、策略）
+  ├─ components/agent/  Agent 工具时间线与图标栏
   └─ error.tsx / global-error.tsx / loading.tsx        错误边界与加载骨架
 ```
+
+前端工程证据：TypeScript `strict` 全量开启；工作台拆为 9 个组件，页面只保留状态与请求编排；
+文书、策略、语音模块用 `next/dynamic` 按需加载，不进首屏 bundle。当前构建产物为 20 个 JS chunk、
+合计 775 KB（未压缩，构建时统计），首屏按路由拆分。
 
 多模态覆盖文本、图像（视觉识别转写）、语音（录音 → 服务端 ASR 转文字 + 本地 TTS 朗读）。
 语音与图像一样只负责「转成文本」，识别结果回显到输入框供核对，确认后才复用同一条
@@ -431,6 +473,16 @@ npm run dev                              # http://localhost:3000
 **不用向量数据库**：语料只有几千条，numpy 矩阵算余弦相似度几毫秒就够，省掉 Chroma/Milvus 的安装和调试成本。生产环境再换。
 
 **引用有效性校验**：模型输出的每条法条都和知识库比对，不存在就标红。这是防幻觉最便宜的一招。
+
+**金额不让模型算**：所有赔偿/补偿只走 `compensation.calc_compensation`，模型只能决定「调哪个场景、传哪些参数」。
+参数不齐就返回缺口与追问，宁可算不出来，也不给一个看起来合理的错数。这是本项目与「让大模型直接答能赔多少」最大的区别。
+
+**解除情形是闭集，不是自由文本**：单位说「不能胜任」「经济性裁员」「严重违纪」，先由 `termination.py` 映射到
+第 39/40/41 条对应场景，再决定算 N、N+1 还是 0；第 39 条合法解除会同时抑制 2N，避免把「合法开除」误导成「违法解除」。
+同一组事实因此能得到 0 / N / N+1 / 2N 四种结论，而不是一句「可以主张经济补偿」糊过去。
+
+**一个内核，三种入口**：同一套工具既服务 Web 工作台（`/api/cases/*`）、Agent 工具循环（Function Calling），
+也通过 `mcp_server.py` 以 MCP 协议交给外部 Agent。外部模型换什么都可以，金额与法条的确定性边界不变。
 
 ## 已知局限
 

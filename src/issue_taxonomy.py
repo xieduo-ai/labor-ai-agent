@@ -185,7 +185,7 @@ ISSUES: dict[str, IssueSpec] = {
         trigger_keywords=(
             "经济补偿", "补偿金", "N", "协商解除", "裁员", "合同到期",
             "不能胜任", "客观情况", "情势变更", "经济性裁员", "试用期解除",
-            "不符合录用条件", "严重违纪", "严重失职",
+            "不符合录用条件", "严重违纪", "严重违反", "严重失职",
         ),
         articles=(A(LCL, "第四十六条"), A(LCL, "第四十七条")),
         required_facts=("termination_type", "work_years", "monthly_wage", "local_avg_wage", "high_wage"),

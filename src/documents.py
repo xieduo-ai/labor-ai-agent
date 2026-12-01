@@ -147,6 +147,14 @@ def _issue_amount(case: Case, issue: Issue):
     return next((a for a in case.amounts if a.amount_id in issue.amount_ids), None)
 
 
+def _amount_result(case: Case, issue: Issue) -> float | None:
+    """焦点对应金额的数值；无金额或未算出返回 None。"""
+    amount = _issue_amount(case, issue)
+    if amount is None or amount.result is None:
+        return None
+    return float(amount.result)
+
+
 # ---------- 证据归并 ----------
 
 def _collect_evidence(case: Case) -> list[dict]:
@@ -364,7 +372,11 @@ def _issue_section(case: Case, issue: Issue) -> list[str]:
     if basis:
         lines.append(f"- 法律依据：{'；'.join(basis)}")
     if amount and amount.result is not None:
-        lines.append(f"- 计算：{amount.formula or amount.label}，金额 {_fmt_money(amount.result)} 元")
+        if float(amount.result) == 0:
+            # 合法解除无经济补偿：不写成「金额 0 元」的金钱给付。
+            lines.append(f"- 计算结果：{amount.label}")
+        else:
+            lines.append(f"- 计算：{amount.formula or amount.label}，金额 {_fmt_money(amount.result)} 元")
     if issue.conclusion:
         lines.append(f"- 结论：{issue.conclusion}")
     lines.append("")
@@ -374,6 +386,10 @@ def _issue_section(case: Case, issue: Issue) -> list[str]:
 def build_arbitration_application(case: Case, *, as_of: date | None = None) -> Document:
     today = as_of or date.today()
     claims, excluded = _select_claims(case)
+    # 金额为 0 的焦点（第39条合法解除）不构成金钱给付：不写成「请求支付 0 元」，
+    # 单独放进救济方案说明，避免文书自相矛盾。
+    zero_claims = [i for i in claims if _amount_result(case, i) == 0]
+    monetary_claims = [i for i in claims if _amount_result(case, i) != 0]
     evidence = _collect_evidence(case)
     missing_evidence = [it for it in evidence if it["status"] == "missing"]
 
@@ -384,12 +400,15 @@ def build_arbitration_application(case: Case, *, as_of: date | None = None) -> D
 
     # 仲裁请求
     lines += ["## 仲裁请求", ""]
-    if not claims:
-        lines += ["（尚未形成可主张的请求，请补充事实或先完成案件分析。）", ""]
+    if not monetary_claims:
+        if zero_claims:
+            lines += ["本案经评估未形成金钱给付请求（属合法解除、无经济补偿，详见救济方案说明）。", ""]
+        else:
+            lines += ["（尚未形成可主张的请求，请补充事实或先完成案件分析。）", ""]
     else:
         total = 0.0
         counted = 0
-        for idx, issue in enumerate(claims, 1):
+        for idx, issue in enumerate(monetary_claims, 1):
             amount = _issue_amount(case, issue)
             if amount and amount.result is not None:
                 total += float(amount.result)
@@ -401,7 +420,7 @@ def build_arbitration_application(case: Case, *, as_of: date | None = None) -> D
             else:
                 lines.append(f"{idx}. 请求裁决被申请人依法支付{issue.label}（金额待补充核算）。")
         if counted >= 2:
-            lines += ["", f"以上第 1 至第 {len(claims)} 项中可量化金额合计人民币{_fmt_money(total)}元。"]
+            lines += ["", f"以上第 1 至第 {len(monetary_claims)} 项中可量化金额合计人民币{_fmt_money(total)}元。"]
         lines.append("")
 
     # 事实与理由
@@ -449,19 +468,27 @@ def build_arbitration_application(case: Case, *, as_of: date | None = None) -> D
         lines.append("本案由劳动合同履行地或用人单位所在地劳动人事争议仲裁委员会管辖（具体仲裁委待补充）。")
     lines.append("")
 
-    # 互斥救济说明
-    if excluded:
+    # 救济方案说明：互斥备选 + 合法解除（无经济补偿）
+    if excluded or zero_claims:
         lines += ["## 救济方案说明", ""]
-        lines.append(
-            "下列焦点与申请书所列请求属于同一组解除/终止救济，只能择一主张、金额不能相加；"
-            "本申请书已按金额较高者列明，备选方案如下："
-        )
-        for issue in excluded:
-            amount = _issue_amount(case, issue)
-            if amount and amount.result is not None:
-                lines.append(f"- {issue.label}：{_fmt_money(amount.result)} 元（备选，未列入请求）")
-            else:
-                lines.append(f"- {issue.label}（备选，金额待核算，未列入请求）")
+        if excluded:
+            lines.append(
+                "下列焦点与申请书所列请求属于同一组解除/终止救济，只能择一主张、金额不能相加；"
+                "本申请书已按金额较高者列明，备选方案如下："
+            )
+            for issue in excluded:
+                amount = _issue_amount(case, issue)
+                if amount and amount.result is not None and float(amount.result) > 0:
+                    lines.append(f"- {issue.label}：{_fmt_money(amount.result)} 元（备选，未列入请求）")
+                else:
+                    lines.append(f"- {issue.label}（备选，金额待核算，未列入请求）")
+        if zero_claims:
+            lines.append(
+                "下列焦点经核实属《劳动合同法》第三十九条合法解除，用人单位无需支付经济补偿，"
+                "故不列为金钱请求；若单位无法举证证明解除理由或程序违法，可另行主张违法解除赔偿金："
+            )
+            for issue in zero_claims:
+                lines.append(f"- {issue.label}：无经济补偿，未列入请求")
         lines.append("")
 
     # 落款
@@ -473,9 +500,14 @@ def build_arbitration_application(case: Case, *, as_of: date | None = None) -> D
         f"日期：{_fmt_date(today)}",
     ]
 
-    notes = ""
+    notes_parts: list[str] = []
     if excluded:
-        notes = "互斥救济已择一列明：" + "、".join(i.label for i in excluded) + "未列入请求。"
+        notes_parts.append("互斥救济已择一列明：" + "、".join(i.label for i in excluded) + "未列入请求。")
+    if zero_claims:
+        notes_parts.append(
+            "合法解除无经济补偿：" + "、".join(i.label for i in zero_claims) + "未列入请求。"
+        )
+    notes = "".join(notes_parts)
 
     return Document(
         document_id=f"doc_{uuid.uuid4().hex[:8]}",
@@ -559,14 +591,21 @@ def build_demand_letter(case: Case, *, as_of: date | None = None) -> Document:
 
     rows: list[str] = []
     total = 0.0
-    for idx, issue in enumerate(claims, 1):
+    skipped_zero: list[str] = []
+    for issue in claims:
+        result = _amount_result(case, issue)
+        if result is None:
+            continue
+        if result <= 0:
+            # 合法解除无经济补偿不属于催告款项，不能写进「合计 0 元」。
+            skipped_zero.append(issue.label)
+            continue
         amount = _issue_amount(case, issue)
-        if amount and amount.result is not None:
-            total += float(amount.result)
-            rows.append(
-                f"| {idx} | {_cell(amount.label)} | {_fmt_money(amount.result)} "
-                f"| {_cell(amount.formula or '—')} |"
-            )
+        total += result
+        rows.append(
+            f"| {len(rows) + 1} | {_cell(amount.label)} | {_fmt_money(amount.result)} "
+            f"| {_cell(amount.formula or '—')} |"
+        )
 
     lines = [
         "# 催告函",
@@ -586,7 +625,15 @@ def build_demand_letter(case: Case, *, as_of: date | None = None) -> Document:
             f"以上合计人民币{_fmt_money(total)}元。",
         ]
     else:
-        lines.append("（暂无可量化款项：请先补充月工资、工作年限等事实后重新计算。）")
+        if skipped_zero:
+            lines.append("（本案未产生可催告款项：经核属合法解除、无经济补偿。）")
+        else:
+            lines.append("（暂无可量化款项：请先补充月工资、工作年限等事实后重新计算。）")
+    if skipped_zero:
+        lines += [
+            "",
+            f"另：{'、'.join(skipped_zero)}经核属合法解除、无经济补偿，不属于本函催告范围。",
+        ]
     lines += [
         "",
         "请于收到本函之日起三日内付清上述款项。逾期本人将依法申请劳动人事争议仲裁，"
@@ -598,7 +645,9 @@ def build_demand_letter(case: Case, *, as_of: date | None = None) -> Document:
     ]
 
     citations = _dedupe_articles([
-        ref for issue in claims for ref in issue.articles
+        ref for issue in claims
+        if (_amount_result(case, issue) or 0) > 0
+        for ref in issue.articles
     ])
 
     return Document(
