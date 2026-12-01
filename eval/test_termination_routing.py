@@ -116,6 +116,25 @@ def main() -> int:
               f"「{reason}」(advance={advance}) → {label}={amount}",
               f"实际 {amt.label if amt else None}={amt.result if amt else None}")
 
+    print("\n[3b] 第40/41条法定理由不直接认定违法解除")
+    for reason in ("不能胜任工作", "客观情况发生重大变化", "经济性裁员"):
+        case = analyze_case(
+            "", facts=dict(BASE_FACTS, termination_reason=reason),
+            use_llm=False, issue_keys=["illegal_termination", "severance"],
+        ).case
+        ill = _issue(case, "illegal_termination")
+        check(ill is not None and ill.status.value == "partial",
+              f"「{reason}」违法解除焦点为 partial", ill.status.value if ill else None)
+        check(not any(a.scenario == "illegal" for a in case.amounts),
+              f"「{reason}」不预先给出 2N 金额",
+              str([(a.scenario, a.result) for a in case.amounts]))
+    unlawful = analyze_case(
+        "", facts=dict(BASE_FACTS, termination_reason="无理由辞退"),
+        use_llm=False, issue_keys=["illegal_termination"],
+    ).case
+    check(any(a.scenario == "illegal" and a.result == 80000 for a in unlawful.amounts),
+          "无理由辞退仍给出 2N=80000", str([(a.scenario, a.result) for a in unlawful.amounts]))
+
     print("\n[4] 第39条合法解除 → 0 补偿，且 2N 被抑制")
     for reason in ("严重违纪", "试用期不符合录用条件"):
         case = analyze_case("", facts=dict(BASE_FACTS, termination_reason=reason),

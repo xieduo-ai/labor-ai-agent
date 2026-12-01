@@ -8,6 +8,8 @@ export function StrategyPanel({ strategy }: { strategy: CaseStrategy }) {
   const risk = RISK[strategy.risk.level] ?? RISK["无"];
   const score = Math.max(0, Math.min(100, strategy.risk.score));
   const { claim_plan: plan, settlement } = strategy;
+  const noPrimary = plan.primary.length === 0;
+  const noRange = settlement.low === 0 && settlement.high === 0;
 
   return (
     <Card
@@ -27,7 +29,9 @@ export function StrategyPanel({ strategy }: { strategy: CaseStrategy }) {
       <div className="mt-5 grid gap-3 md:grid-cols-2">
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
           <div className="text-[11px] text-white/45">主方案合计</div>
-          <div className="mt-1 text-xl font-semibold text-amber-300">{money(plan.total_primary)}</div>
+          <div className="mt-1 text-xl font-semibold text-amber-300">
+            {noPrimary ? "无金钱请求" : money(plan.total_primary)}
+          </div>
           <div className="mt-2 space-y-1">
             {plan.primary.length === 0 && (
               <div className="text-[11.5px] text-white/40">暂无可主张的主方案</div>
@@ -43,7 +47,9 @@ export function StrategyPanel({ strategy }: { strategy: CaseStrategy }) {
 
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
           <div className="text-[11px] text-white/45">备选方案合计（备选，不与主方案相加）</div>
-          <div className="mt-1 text-xl font-semibold text-white/75">{money(plan.total_alternates)}</div>
+          <div className="mt-1 text-xl font-semibold text-white/75">
+            {plan.alternates.length === 0 ? "—" : money(plan.total_alternates)}
+          </div>
           <div className="mt-2 space-y-1">
             {plan.alternates.length === 0 && (
               <div className="text-[11.5px] text-white/40">暂无备选方案</div>
@@ -61,7 +67,7 @@ export function StrategyPanel({ strategy }: { strategy: CaseStrategy }) {
       <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
         <div className="text-[11px] text-white/45">可主张区间</div>
         <div className="mt-1 text-[15px] font-medium text-white/85">
-          {money(settlement.low)} – {money(settlement.high)}
+          {noRange ? "无金钱请求（合法解除 / 无补偿情形）" : <>{money(settlement.low)} – {money(settlement.high)}</>}
         </div>
         {settlement.basis && (
           <p className="mt-1 text-[11.5px] leading-relaxed text-white/50">{settlement.basis}</p>

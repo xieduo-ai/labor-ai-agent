@@ -46,10 +46,16 @@ export function IssueCard({ issue, amounts }: { issue: CaseIssue; amounts: CaseA
         {linked.length > 0 && (
           <div className="mt-2 space-y-1">
             {linked.map((a) => (
-              <div key={a.amount_id} className="text-[12px] text-white/70">
-                <span className="text-white/55">{a.label}</span>{" "}
-                <span className="font-medium text-amber-300">{money(a.result)}</span>
-                <span className="ml-2 font-mono text-[10.5px] text-white/40">{a.formula}</span>
+              <div key={a.amount_id} className="flex flex-wrap items-baseline gap-2 text-[12px] text-white/70">
+                <span className="text-white/55">{a.label}</span>
+                {a.result === 0 ? (
+                  <Badge tone="gray">不适用 · 无经济补偿</Badge>
+                ) : (
+                  <>
+                    <span className="font-medium text-amber-300">{money(a.result)}</span>
+                    <span className="font-mono text-[10.5px] text-white/40">{a.formula}</span>
+                  </>
+                )}
               </div>
             ))}
           </div>

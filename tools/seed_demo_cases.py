@@ -31,10 +31,10 @@ DEMO_CASES: list[dict] = [
     {
         "title": f"{PREFIX}无理由辞退——违法解除赔偿金（2N）",
         "region": "武汉",
-        "text": "我在公司干了5年，月薪8000，2025年1月1日被无理由辞退，也没有提前通知。",
+        "text": "我在公司干了5年，月薪8000，2026年10月15日被无理由辞退，也没有提前通知。",
         "facts": {
-            "employment_start": "2020-01-01",
-            "termination_date": "2025-01-01",
+            "employment_start": "2021-10-15",
+            "termination_date": "2026-10-15",
             "monthly_wage": 8000,
             "work_years": 5,
             "written_contract": True,
@@ -48,11 +48,11 @@ DEMO_CASES: list[dict] = [
     {
         "title": f"{PREFIX}入职九个月未签书面合同——二倍工资差额",
         "region": "武汉",
-        "text": "公司一直没跟我签书面劳动合同，我从2024年3月1日干到2024年12月31日，"
+        "text": "公司一直没跟我签书面劳动合同，我从2025年9月1日干到2026年6月30日，"
                 "月薪10000，最后合同到期不续签。",
         "facts": {
-            "employment_start": "2024-03-01",
-            "termination_date": "2024-12-31",
+            "employment_start": "2025-09-01",
+            "termination_date": "2026-06-30",
             "monthly_wage": 10000,
             "work_years": 0.83,
             "written_contract": False,
@@ -67,10 +67,10 @@ DEMO_CASES: list[dict] = [
         "title": f"{PREFIX}长期加班未付加班费——三类加班折算",
         "region": "武汉",
         "text": "公司经常安排加班，工作日延时加班120小时、休息日加班80小时、"
-                "法定节假日加班8小时，从来没给过加班费，月薪10000，2025年1月1日离职。",
+                "法定节假日加班8小时，从来没给过加班费，月薪10000，2026年10月15日离职。",
         "facts": {
-            "employment_start": "2020-01-01",
-            "termination_date": "2025-01-01",
+            "employment_start": "2021-10-15",
+            "termination_date": "2026-10-15",
             "monthly_wage": 10000,
             "work_years": 5,
             "written_contract": True,
@@ -85,10 +85,10 @@ DEMO_CASES: list[dict] = [
         "title": f"{PREFIX}两年合同约定六个月试用期——违法试用期赔偿",
         "region": "武汉",
         "text": "公司跟我签了2年合同，却约定6个月试用期，试用期月薪6000，转正后8000，"
-                "6个月试用期都履行完了，2024年7月1日离职。",
+                "6个月试用期都履行完了，2026年7月1日离职。",
         "facts": {
-            "employment_start": "2024-01-01",
-            "termination_date": "2024-07-01",
+            "employment_start": "2026-01-01",
+            "termination_date": "2026-07-01",
             "monthly_wage": 8000,
             "work_years": 0.5,
             "written_contract": True,
@@ -105,19 +105,19 @@ DEMO_CASES: list[dict] = [
         "title": f"{PREFIX}欠薪且未缴社保——被迫解除与经济补偿",
         "region": "武汉",
         "text": "公司拖欠我2个月工资共24000元，也没缴社保，我被迫解除劳动合同，"
-                "2025年2月28日离职，月薪12000，干了5年10个月。",
+                "2026年10月31日离职，月薪12000，干了5年6个月。",
         "facts": {
-            "employment_start": "2019-05-01",
-            "termination_date": "2025-02-28",
+            "employment_start": "2021-04-30",
+            "termination_date": "2026-10-31",
             "monthly_wage": 12000,
-            "work_years": 5.83,
+            "work_years": 5.5,
             "written_contract": True,
             "forced_resignation": True,
             "statutory_ground": "拖欠工资、未依法缴纳社会保险费",
             "wage_arrears": True,
             "unpaid_amount": 24000,
             "unpaid_months": 2,
-            "unpaid_period": "2025年1月-2月",
+            "unpaid_period": "2026年9月-10月",
             "paid_amount": 0,
         },
     },
@@ -125,10 +125,10 @@ DEMO_CASES: list[dict] = [
         "title": f"{PREFIX}严重违纪被开除——合法解除，0 补偿",
         "region": "武汉",
         "text": "公司以我严重违反规章制度为由把我开除，我在公司干了5年，月薪8000，"
-                "2025年1月1日解除劳动合同。",
+                "2026年10月15日解除劳动合同。",
         "facts": {
-            "employment_start": "2020-01-01",
-            "termination_date": "2025-01-01",
+            "employment_start": "2021-10-15",
+            "termination_date": "2026-10-15",
             "monthly_wage": 8000,
             "work_years": 5,
             "written_contract": True,
@@ -139,10 +139,10 @@ DEMO_CASES: list[dict] = [
         "title": f"{PREFIX}不能胜任且未提前通知——经济补偿 N+1",
         "region": "武汉",
         "text": "公司以我不能胜任工作为由辞退我，没有提前30天通知，"
-                "我在公司干了5年，月薪8000，2025年1月1日解除劳动合同。",
+                "我在公司干了5年，月薪8000，2026年10月15日解除劳动合同。",
         "facts": {
-            "employment_start": "2020-01-01",
-            "termination_date": "2025-01-01",
+            "employment_start": "2021-10-15",
+            "termination_date": "2026-10-15",
             "monthly_wage": 8000,
             "work_years": 5,
             "written_contract": True,

@@ -932,6 +932,23 @@ def _instantiate_issue(
                     "若单位无法举证证明该理由或程序违法，则可能转为违法解除（2N）。"
                 )
 
+    # 第 40/41 条是合法的单方解除理由：仅凭理由本身不能认定违法解除(2N)。
+    # 只有单位无法证明理由成立/程序合法时，才转 2N。这里不预先给出 2N 金额，
+    # 避免「不能胜任/裁员」被策略层误当成违法解除主方案。
+    conditional_illegal = (
+        spec.key == "illegal_termination"
+        and classify_termination(reason_text) in {"incompetent", "objective", "layoff"}
+    )
+    if conditional_illegal:
+        amount = None
+        for el in elements:
+            if el.key == "illegality":
+                el.status = ElementStatus.MISSING
+                el.finding = (
+                    "单位以第40/41条法定理由解除；仅凭理由不能认定违法解除，"
+                    "需单位举证证明法定理由成立且程序合法，否则可另行主张2N。"
+                )
+
     if amount:
         case.add_amount(amount)
 
@@ -974,6 +991,11 @@ def _instantiate_issue(
             "按你陈述的解除理由（严重违纪 / 试用期不符合录用条件），属《劳动合同法》第39条"
             "合法解除，单位无需支付经济补偿，也不构成违法解除（2N）。若单位无法举证证明该"
             "解除理由或解除程序违法，你仍可主张违法解除赔偿金。"
+        )
+    elif conditional_illegal:
+        issue.conclusion = (
+            "单位以《劳动合同法》第40/41条法定理由解除，现有事实不足以直接认定违法解除（2N）；"
+            "若单位无法证明法定理由成立或履行法定程序，可另行主张 2N。"
         )
     elif missing:
         issue.conclusion = "暂不能下结论，还缺：" + "、".join(_label(k) for k in missing) + "。"
