@@ -17,6 +17,7 @@ import { StructuredAnswer } from "@/components/StructuredAnswer";
 import { RelatedPanel, type RelatedLaw } from "@/components/RelatedPanel";
 import { IconRail } from "@/components/agent/IconRail";
 import { ResultDetail, argsText, type ToolStep } from "@/components/agent/ToolTrace";
+import { AgentTimeline } from "@/components/agent/AgentTimeline";
 import { JUDGMENT_CASES, COMMON_DISPUTES, type JudgmentCase } from "@/data/caseRefs";
 
 // 语音模块含浏览器 API 探测，按需要时才下载（代码分割，不进首屏 bundle）。
@@ -94,6 +95,19 @@ export default function AgentPage() {
 
   const completedCount = useMemo(() => steps.filter((s) => s.status === "done").length, [steps]);
   const speakText = useMemo(() => answer.replace(/\*\*/g, ""), [answer]);
+  // 时间线面板数据：把流式事件映射成「理解→规划→执行→输出」四阶段
+  const timelineData = useMemo(() => ({
+    domain,
+    factAudit,
+    plan,
+    steps,
+    citationAudit,
+    planAudit,
+    rounds,
+    repairReasons,
+    answerLength: answer.length,
+    loading,
+  }), [domain, factAudit, plan, steps, citationAudit, planAudit, rounds, repairReasons, answer, loading]);
   // 领域外不产生任何类案：后端短路、前端也强制清空，避免挂着不相关的劳动法判例。
   const outOfDomain = domain?.in_domain === false;
   // 一旦提问就进入「提问后」形态：领域外短路时回答很短甚至只有提示，
@@ -335,6 +349,13 @@ export default function AgentPage() {
                 <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-brand px-4 py-2.5 text-[13px] leading-relaxed text-white">
                   {lastQuestion}
                 </div>
+              </div>
+            )}
+
+            {/* Agent 思考时间线：四阶段总览，流式实时更新 */}
+            {(plan || steps.length > 0 || loading) && !outOfDomain && mode === "deep" && (
+              <div className="mb-5">
+                <AgentTimeline data={timelineData} />
               </div>
             )}
 
