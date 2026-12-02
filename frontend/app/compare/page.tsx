@@ -110,10 +110,10 @@ export default function ComparePage() {
             type="number"
             value={salary}
             onChange={(e) => setSalary(Number(e.target.value))}
-            className="mt-1 w-32 rounded-lg border border-slate-300 px-3 py-2 text-center text-lg font-bold"
+            className="mt-1 w-full sm:w-32 rounded-lg border border-slate-300 px-3 py-2 text-center text-lg font-bold"
           />
         </div>
-        <div className="text-2xl text-slate-300">×</div>
+        <div className="text-2xl text-slate-300 hidden sm:block">×</div>
         <div>
           <label className="text-xs font-medium text-slate-500">工龄（年）</label>
           <input
@@ -121,11 +121,11 @@ export default function ComparePage() {
             step="0.5"
             value={years}
             onChange={(e) => setYears(Number(e.target.value))}
-            className="mt-1 w-24 rounded-lg border border-slate-300 px-3 py-2 text-center text-lg font-bold"
+            className="mt-1 w-full sm:w-24 rounded-lg border border-slate-300 px-3 py-2 text-center text-lg font-bold"
           />
         </div>
-        <div className="text-2xl text-slate-300">=</div>
-        <div className="text-left">
+        <div className="text-2xl text-slate-300 hidden sm:block">=</div>
+        <div className="text-center sm:text-left">
           <div className="text-xs text-slate-400">三种解除理由，三种金额</div>
           <div className="text-lg font-medium text-slate-700">
             {loading ? "计算中…" : error ? error : "见下方三卡"}

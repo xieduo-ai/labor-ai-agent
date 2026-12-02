@@ -4,8 +4,9 @@ import { JUDGMENT_CASES } from "@/data/caseRefs";
 import { HomeCases } from "@/components/HomeCases";
 
 const STATS = [
+  { label: "同一事实的金额差", value: "¥84,000", sub: "纯模型 18,000 vs 我们 102,000", tone: "text-red-400" },
+  { label: "金额计算误差", value: "0%", sub: "纯模型直答 52%（N+1 少 25%、二倍工资多 80%）", tone: "text-emerald-400" },
   { label: "法规覆盖", value: "14 部", sub: "678 条原文", tone: "text-amber-300" },
-  { label: "检索召回率", value: "82.5%", sub: "口语化问题 Recall@5", tone: "text-sky-300" },
   { label: "合同风险召回", value: "100%", sub: "19 个人工埋点全部命中", tone: "text-white" },
   { label: "引用有效率", value: "100%", sub: "closed-set 零幻觉", tone: "text-white" },
 ];
@@ -156,7 +157,7 @@ export default function Home() {
           <p className="mx-auto mt-3 max-w-2xl text-center text-sm leading-relaxed text-white/55">
             不是「能聊」，是「答得有出处、错了能算出来」。自建 40 题口语化评测集 + 3 份埋坑合同，每一层 RAG 都用数据说话。
           </p>
-          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {STATS.map((s) => (
               <div
                 key={s.label}

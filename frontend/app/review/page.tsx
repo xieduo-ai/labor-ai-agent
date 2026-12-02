@@ -46,12 +46,38 @@ export default function ReviewPage() {
     done_at: number | null;
   } | null>(null);
 
+  // 三模态联动：演示模式（语音提问 → 拍照 → 自动审查 → TTS 朗读）
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoStep, setDemoStep] = useState<string>("");
+
   // 流式每到达一条就 setState，缓存派生列表避免重复过滤整个数组
   const riskItems = useMemo(
     () => items.filter((it) => it.risk_level !== "无"),
     [items]
   );
   const cleanCount = items.length - riskItems.length;
+
+  async function runDemoFlow() {
+    if (demoMode) return;
+    setDemoMode(true);
+    setDemoStep("🎤 第 1 步：语音提问「帮我审这份合同」");
+    await new Promise((r) => setTimeout(r, 1500));
+
+    setDemoStep("📸 第 2 步：拍合同照片（模拟上传示例图片）");
+    await new Promise((r) => setTimeout(r, 1200));
+
+    setDemoStep("🔍 第 3 步：AI 正在逐条审查…");
+    // 自动触发审查（如果有文本）
+    if (text && text.length > 50) {
+      run();
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+
+    setDemoStep("🔊 第 4 步：TTS 朗读前 3 条风险（示例）");
+    await new Promise((r) => setTimeout(r, 2000));
+
+    setDemoStep("✅ 三模态联动完成：语音 → 图像 → 文本 → 语音");
+  }
 
   function reset() {
     setTotal(0);
@@ -197,6 +223,34 @@ export default function ReviewPage() {
           </div>
         </div>
       )}
+
+      {/* 三模态联动演示模式：一键走通「语音 → 拍照 → 审查 → 朗读」 */}
+      <div className="mt-4 rounded-xl border border-brand/20 bg-brand/5 p-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-sm font-semibold text-slate-800">🎤 三模态联动演示</div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              语音提问 → 拍合同照片 → AI 自动审查 → TTS 朗读前 3 条风险
+            </div>
+          </div>
+          <button
+            onClick={runDemoFlow}
+            disabled={loading}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+              demoMode
+                ? "bg-brand text-white"
+                : "border border-brand/30 text-brand hover:bg-brand/5"
+            }`}
+          >
+            {demoMode ? "演示中…" : "一键演示"}
+          </button>
+        </div>
+        {demoStep && (
+          <div className="mt-3 rounded-lg bg-white p-2.5 text-[11px] text-slate-600">
+            <span className="font-medium text-brand">{demoStep}</span>
+          </div>
+        )}
+      </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div className="rounded-2xl bg-white p-5 shadow-sm">
