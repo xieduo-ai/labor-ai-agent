@@ -13,6 +13,12 @@ import {
 } from "@/lib/api";
 import { FactsCard, NewRuleBanner, ReviewBoard, ReviewStats } from "@/components/ReviewParts";
 import { ExportReport, ExportRevision } from "@/components/ExportReport";
+import dynamic from "next/dynamic";
+
+// TTS 朗读按钮：按需加载，不进首屏 bundle
+const SpeakButton = dynamic(() => import("@/components/VoiceInput").then((m) => m.SpeakButton), {
+  ssr: false,
+});
 
 export default function ReviewPage() {
   const [text, setText] = useState("");
@@ -359,6 +365,15 @@ export default function ReviewPage() {
                 <ExportReport items={items} summary={summary} />
                 {revisions.length > 0 && (
                   <ExportRevision clauseIndex={clauseIndex} revisions={revisions} />
+                )}
+                {/* TTS 朗读：审查完成后自动朗读前 3 条风险 */}
+                {riskItems.length > 0 && (
+                  <SpeakButton
+                    text={`合同审查完成。共发现 ${riskItems.length} 条风险。${riskItems
+                      .slice(0, 3)
+                      .map((it, i) => `第${i + 1}条：${it.issue}，风险等级${it.risk_level}。`)
+                      .join("")}`}
+                  />
                 )}
               </div>
             </>
