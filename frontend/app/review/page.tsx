@@ -38,6 +38,14 @@ export default function ReviewPage() {
   const [runId, setRunId] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
+  // 计时面板：让答辩时看到「拍合同→风险」总耗时与各阶段耗时
+  const [timing, setTiming] = useState<{
+    start_at: number;
+    extract_at: number | null;
+    first_clause_at: number | null;
+    done_at: number | null;
+  } | null>(null);
+
   // 流式每到达一条就 setState，缓存派生列表避免重复过滤整个数组
   const riskItems = useMemo(
     () => items.filter((it) => it.risk_level !== "无"),
@@ -65,6 +73,7 @@ export default function ReviewPage() {
     setLoading(true);
     reset();
     setRunId((n) => n + 1);
+    setTiming({ start_at: Date.now(), extract_at: null, first_clause_at: null, done_at: null });
     const ac = new AbortController();
     abortRef.current = ac;
     try {
@@ -78,6 +87,7 @@ export default function ReviewPage() {
             setExtract({ method: ev.method, pages: ev.pages, chars: ev.chars });
             // 识别结果回填到编辑框：用户可以核对、改错字后重审
             setText(ev.text);
+            setTiming((t) => (t ? { ...t, extract_at: Date.now() } : t));
             break;
           case "meta":
             setTotal(ev.clauses);
@@ -90,6 +100,7 @@ export default function ReviewPage() {
               ...ev.items.map((it) => ({ ...it, seq: ev.index })),
             ]);
             setReviewed(ev.index);
+            setTiming((t) => (t && !t.first_clause_at ? { ...t, first_clause_at: Date.now() } : t));
             break;
           case "facts":
             setFacts(ev.facts);
@@ -109,6 +120,7 @@ export default function ReviewPage() {
             break;
           case "done":
             setSummary(ev.summary);
+            setTiming((t) => (t ? { ...t, done_at: Date.now() } : t));
             break;
           case "error":
             setErrors((prev) => [...prev, ev.message]);
@@ -161,6 +173,30 @@ export default function ReviewPage() {
         上传合同文件、<strong>直接拍合同照片</strong>，或粘贴正文。AI 逐条识别试用期超期、放弃社保、无补偿竞业限制等风险，
         每条结论都附可核验的法条原文。审查过程实时流式返回，每审完一条立即显示。
       </p>
+
+      {/* 计时面板：拍合同→风险 30 秒跑通的证据，答辩时直接可见 */}
+      {timing && (timing.extract_at || timing.first_clause_at || timing.done_at) && (
+        <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
+          <div>
+            <div className="text-[10px] text-slate-400">识别文字</div>
+            <div className="text-lg font-bold text-slate-700">
+              {timing.extract_at ? `${((timing.extract_at - timing.start_at) / 1000).toFixed(1)}s` : "…"}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] text-slate-400">首条风险</div>
+            <div className="text-lg font-bold text-slate-700">
+              {timing.first_clause_at ? `${((timing.first_clause_at - timing.start_at) / 1000).toFixed(1)}s` : "…"}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] text-slate-400">全部完成</div>
+            <div className="text-lg font-bold text-brand">
+              {timing.done_at ? `${((timing.done_at - timing.start_at) / 1000).toFixed(1)}s` : "…"}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div className="rounded-2xl bg-white p-5 shadow-sm">
