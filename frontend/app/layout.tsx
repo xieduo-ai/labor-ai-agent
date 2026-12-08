@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import { SiteNav } from "@/components/SiteNav";
+import { Providers } from "@/lib/providers";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -17,6 +18,7 @@ export default function RootLayout({
   return (
     <html lang="zh-CN" className={`${geistSans.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col bg-background text-foreground">
+        <Providers>
         <header className="sticky top-0 z-50 bg-[#081020]/90 backdrop-blur-md">
           <SiteNav />
         </header>
@@ -24,6 +26,7 @@ export default function RootLayout({
         <footer className="border-t border-white/10 bg-[#081020] py-6 text-center text-xs text-white/40">
           仅供学习研究，不构成法律意见 · 知识库覆盖 14 部劳动法规 / 678 条
         </footer>
+        </Providers>
       </body>
     </html>
   );

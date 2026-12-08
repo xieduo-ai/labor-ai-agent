@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { JUDGMENT_CASES } from "@/data/caseRefs";
 import { HomeCases } from "@/components/HomeCases";
+import { StatsGrid } from "@/components/StatsGrid";
 
 const STATS = [
   { label: "同一事实的金额差", value: "¥84,000", sub: "纯模型 18,000 vs 我们 102,000", tone: "text-red-400" },
@@ -157,18 +158,7 @@ export default function Home() {
           <p className="mx-auto mt-3 max-w-2xl text-center text-sm leading-relaxed text-white/55">
             不是「能聊」，是「答得有出处、错了能算出来」。自建 40 题口语化评测集 + 3 份埋坑合同，每一层 RAG 都用数据说话。
           </p>
-          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {STATS.map((s) => (
-              <div
-                key={s.label}
-                className="rounded-xl border border-white/10 bg-white/5 p-6 text-center"
-              >
-                <div className={`text-3xl font-bold ${s.tone}`}>{s.value}</div>
-                <div className="mt-1 text-sm font-medium text-white/85">{s.label}</div>
-                <div className="mt-1 text-xs text-white/45">{s.sub}</div>
-              </div>
-            ))}
-          </div>
+          <StatsGrid items={STATS} />
         </div>
       </section>
 

@@ -24,6 +24,8 @@
 | **外部接入** | 只有自家前端 | **MCP Server**：8 个工具，Claude/Cursor 直接调 | `eval/test_mcp_server.py` 实测握手 |
 | **AI 集成方式** | 手写 SSE 拼接 | **Vercel AI SDK**：官方流式 + Tool Calling 抽象 | `/api/chat` 端点一行 `streamText()` 替代 200 行手写 SSE |
 | **端侧智能** | 全部走云端 API | **Transformers.js**：浏览器本地跑法律分类模型 | `/edge-ai` 页 ~40MB 模型一次加载，离线可用 |
+| **UI 工程化** | 手写 Tailwind 原子类 | **shadcn/ui**（Radix UI + CVA）+ **Framer Motion** 动画 | `components/ui/button.tsx` + `StatsGrid.tsx` 滚动渐入 |
+| **状态管理** | 散落在各页面 useState | **Zustand**（对话/案件）+ **TanStack Query**（API 缓存） | `lib/store.ts` + `lib/providers.tsx` 统一注入 |
 
 **一句话**：普通 AI 是「聊天机器人」，我们是「律师事务所的知识库 + 计算器 + 文书室」。
 
