@@ -9,6 +9,7 @@ const NAV = [
   { href: "/compare", label: "三结论对照" },
   { href: "/review", label: "审合同" },
   { href: "/worker/calculator", label: "赔偿计算器" },
+  { href: "/edge-ai", label: "端侧 AI" },
   { href: "/cases", label: "案件工作台" },
 ];
 
