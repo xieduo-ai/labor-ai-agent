@@ -26,6 +26,7 @@
 | **端侧智能** | 全部走云端 API | **Transformers.js**：浏览器本地跑法律分类模型 | `/edge-ai` 页 ~40MB 模型一次加载，离线可用 |
 | **UI 工程化** | 手写 Tailwind 原子类 | **shadcn/ui**（Radix UI + CVA）+ **Framer Motion** 动画 | `components/ui/button.tsx` + `StatsGrid.tsx` 滚动渐入 |
 | **状态管理** | 散落在各页面 useState | **Zustand**（对话/案件）+ **TanStack Query**（API 缓存） | `lib/store.ts` + `lib/providers.tsx` 统一注入 |
+| **3D 可视化** | 仅二维界面 | **Three.js + React Three Fiber**：法槌 3D 场景 | `/3d-demo` 页独立 bundle，首屏不加载 |
 
 **一句话**：普通 AI 是「聊天机器人」，我们是「律师事务所的知识库 + 计算器 + 文书室」。
 
