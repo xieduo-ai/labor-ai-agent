@@ -39,7 +39,6 @@ export function AgentTimeline({ data }: { data: TimelineData }) {
     const draftSteps = steps.filter((s) => s.tool === "draft_arbitration_letter");
 
     const anyRunning = steps.some((s) => s.status === "running");
-    const allDone = steps.length > 0 && !anyRunning;
 
     const st: StageState[] = [
       {

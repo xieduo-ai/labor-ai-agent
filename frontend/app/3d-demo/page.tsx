@@ -11,7 +11,7 @@
  * - 不依赖重型模型文件，全部代码生成
  */
 import { Canvas, useFrame } from "@react-three/fiber";
-import { OrbitControls, RoundedBox, Text } from "@react-three/drei";
+import { OrbitControls, Text } from "@react-three/drei";
 import { useRef } from "react";
 import * as THREE from "three";
 

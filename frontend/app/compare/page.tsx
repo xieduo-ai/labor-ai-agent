@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { API_BASE, errMessage } from "@/lib/api";
 
 interface CalcResult {
@@ -52,22 +53,21 @@ const CASES = [
 export default function ComparePage() {
   const [salary, setSalary] = useState(8000);
   const [years, setYears] = useState(3);
-  const [results, setResults] = useState<Record<string, CalcResult | null>>({});
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
 
-  async function fetchAll(wage: number, yr: number) {
-    setLoading(true);
-    setError("");
-    try {
+  // 服务端状态交给 TanStack Query：缓存、去重、loading/error 全部由它管，
+  // 输入变化只是换 queryKey，不再用 useEffect 手动 fetch（避免级联渲染）。
+  const { data: results, isPending: loading, error: queryError } = useQuery({
+    queryKey: ["compare", salary, years],
+    enabled: salary > 0 && years > 0,
+    queryFn: async () => {
       const settled = await Promise.all(
         CASES.map(async (c) => {
           const r = await fetch(`${API_BASE}/api/calc`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              monthly_wage: wage,
-              work_years: yr,
+              monthly_wage: salary,
+              work_years: years,
               scenario: c.scenario,
               advance_notice: c.advance,
             }),
@@ -77,19 +77,12 @@ export default function ComparePage() {
           return [c.key, data as CalcResult] as const;
         })
       );
-      setResults(Object.fromEntries(settled));
-    } catch (e) {
-      setError(errMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (salary > 0 && years > 0) {
-      void fetchAll(salary, years);
-    }
-  }, [salary, years]);
+      return Object.fromEntries(settled) as Record<string, CalcResult>;
+    },
+    staleTime: 60 * 1000,
+    retry: 1,
+  });
+  const error = queryError ? errMessage(queryError) : "";
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
@@ -136,7 +129,7 @@ export default function ComparePage() {
       {/* 三卡对照 */}
       <div className="mt-8 grid gap-4 md:grid-cols-3">
         {CASES.map((c) => {
-          const r = results[c.key];
+          const r = results?.[c.key];
           return (
             <div
               key={c.key}
