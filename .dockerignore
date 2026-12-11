@@ -1,4 +1,4 @@
-# 后端镜像只装 Python 服务，前端与本地产物不进镜像
+# 后端镜像只装 Python 服务，本地缓存与密钥不进镜像
 .git
 .gitignore
 __pycache__/
@@ -8,8 +8,14 @@ __pycache__/
 !.env.example
 .vscode
 .streamlit
-frontend
-web
+
+# 前端：只排除 node_modules 与本地产物（multi-stage 构建需要 frontend 源码）
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/.env.local
+
+# 其它
 docs
 eval/retrieval_result.csv
 *.md
