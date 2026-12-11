@@ -1,19 +1,41 @@
-# Render 部署配置：https://render.com/docs/blueprint-spec
+# Render Blueprint：https://render.com/docs/blueprint-spec
+# 作用：在 Render 控制台选 "Blueprint" 方式导入本仓库时，自动按这份文件创建 Web Service。
+# 注意：机密值（API Key）一律用 sync: false，在控制台手动填，不要写进 git。
+
 services:
   - type: web
-    name: labor-ai-agent-api
+    name: mingqi
     runtime: docker
-    plan: free
+    plan: free                # 免费层 512MB，15 分钟无访问自动休眠，冷启动约 30-60 秒
+    region: singapore         # 新加坡节点，国内访问延迟相对最低；也可 oregon / frankfurt
     dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeploy: true          # push 到 main 自动重新部署
     envVars:
+      # ---- 生成模型（硅基流动）----
       - key: LLM_API_KEY
-        sync: false  # 在 Render 控制台手动填
+        sync: false           # 控制台手动填：sk-xxx
       - key: LLM_BASE_URL
-        value: https://api.deepseek.com/v1
+        value: https://api.siliconflow.cn/v1
       - key: LLM_MODEL
-        value: deepseek-chat
+        value: deepseek-ai/DeepSeek-V3
+
+      # ---- 视觉模型（合同照片/扫描件识别）----
+      - key: LLM_VL_MODEL
+        value: Qwen/Qwen3-VL-30B-A3B-Instruct
+
+      # ---- Agent 专用模型（必须 V3.1，V3 会假工具调用）----
+      - key: AGENT_MODEL
+        value: deepseek-ai/DeepSeek-V3.1
+
+      # ---- 语音识别（服务端转发，避免浏览器依赖 Google）----
+      - key: ASR_MODEL
+        value: FunAudioLLM/SenseVoiceSmall
+
+      # ---- 向量 / 重排（与 LLM 共用同一个硅基流动 key）----
       - key: EMBED_API_KEY
-        sync: false
+        sync: false           # 与 LLM_API_KEY 相同的 sk-xxx
       - key: EMBED_BASE_URL
         value: https://api.siliconflow.cn/v1
       - key: EMBED_MODEL
@@ -22,3 +44,15 @@ services:
         value: BAAI/bge-reranker-v2-m3
       - key: USE_RERANK
         value: "1"
+
+      # ---- 检索开关 / 阈值 ----
+      - key: USE_QUERY_REWRITE
+        value: "1"
+      - key: MIN_RELEVANCE
+        value: "0.25"
+
+      # ---- 持久化路径（容器可写临时目录，免费层无磁盘）----
+      - key: CASE_DB_PATH
+        value: /tmp/demo.sqlite3
+
+      # ---- 不要设 PORT：Render 会自动注入，Dockerfile 里已用 ${PORT:-8000} 接住 ----
