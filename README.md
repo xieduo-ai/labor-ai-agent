@@ -1,6 +1,6 @@
 # 用工合规 AI Agent
 
-> **在线体验（新版 Web）**：<https://minqi.up.railway.app/>
+> **在线体验（新版 Web）**：<https://mingqi-75a2b.containers.snapdeploy.app/>（首次访问需等容器冷启动，通常 2 秒内，最长见过 1 分钟以上；打不开时刷新一次）
 > **Streamlit 版（评测复现用）**：<https://labor-ai-agent-4k7w5pjajymvfsvwcdwkwd.streamlit.app/>
 
 > 上传一份劳动合同，逐条给出风险等级、法条依据和修改建议；同时支持带引用的劳动法问答。
@@ -532,7 +532,7 @@ npx eslint .                             # 规范检查
 npx playwright test                      # E2E：审查上传 / Agent 流式 / 计算器（接口打桩，不需要 API Key）
 ```
 
-生产部署：后端用 Dockerfile（Railway/Render 均可，环境变量见 `.env.example` 与 `render.yaml`）；
+生产部署：后端用 Dockerfile（Render 等任何支持 Dockerfile 的平台，环境变量见 `.env.example` 与 `render.yaml`）；当前在线版即单容器同源部署。
 前端构建时注入 `NEXT_PUBLIC_API_BASE=https://<后端域名>`。
 
 环境变量（后端，完整模板见 `.env.example`，本地复制为 `.env`，线上由平台注入）：

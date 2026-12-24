@@ -44,8 +44,8 @@ d.line([(W // 2 - 360, 446), (W // 2 + 360, 446)], fill=(210, 206, 200), width=2
 
 # 三行信息：label（橙/蓝小标）在上，URL（等宽）在下，逐行居中
 rows = [
-    ("在线体验", "https://minqi.up.railway.app", ORANGE),
-    ("备用站", "https://minqi-labor-compliance.app.workbuddy.host/?sharecode=N3OFTP4UOR", BLUE),
+    ("在线体验", "mingqi-75a2b.containers.snapdeploy.app", ORANGE),
+    ("复现版", "labor-ai-agent-4k7w5pjajymvfsvwcdwkwd.streamlit.app", BLUE),
     ("GitHub", "xieduo-ai/labor-ai-agent", DARK),
 ]
 y = 520

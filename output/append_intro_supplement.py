@@ -88,8 +88,8 @@ add(clone(TPL_P,
 add(clone(TPL_H2, "（1）项目详情及使用方式"))
 add(clone(TPL_P,
     "明契·用工合规 AI Agent 面向劳动者与中小企业 HR，把劳动合同逐条审查、带原文引用的劳动法问答与赔偿金计算"
-    "做成同一套可核验的 RAG 管线。浏览器打开主站 https://minqi.up.railway.app/ 即可使用，无需安装；"
-    "备用站 https://minqi-labor-compliance.app.workbuddy.host/?sharecode=N3OFTP4UOR 用于国内网络兜底；"
+    "做成同一套可核验的 RAG 管线。浏览器打开在线版 https://mingqi-75a2b.containers.snapdeploy.app/ 即可使用，无需安装；"
+    "Streamlit 复现版 https://labor-ai-agent-4k7w5pjajymvfsvwcdwkwd.streamlit.app/ 用于评测复现；"
     "源码 https://github.com/xieduo-ai/labor-ai-agent （Public / MIT / 65 次提交）。三条使用路径："
     "① 首页点「我是劳动者」进入 /agent，选「快速问答」或「深度分析」，用口语描述情况，得到带法条引用的回答与侧栏类案；"
     "② 在 /review 粘贴合同正文或上传 txt / PDF / 合同照片，SSE 逐条返回风险卡与修改建议，"

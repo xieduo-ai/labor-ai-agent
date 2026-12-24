@@ -186,7 +186,7 @@ P("团队信息与开源情况亦见 §1.3；GitHub 仓库 README 内含团队�
 # ---- (1) ----
 H2("（1）描述项目详情及使用方式")
 P("明契·用工合规 AI Agent 是面向劳动者与中小企业 HR 的用工合规辅助系统：上传一份劳动合同，逐条给出风险等级、法条依据与修改建议；也可用口语提问获得带原文引用的劳动法解答，或按法定口径计算经济补偿与赔偿金。产品不替代律师、不出具法律意见书、不留存用户合同，页脚明示「不构成法律意见」。")
-P("在线体验：主站 https://minqi.up.railway.app/ ；备用站 https://minqi-labor-compliance.app.workbuddy.host/?sharecode=N3OFTP4UOR ；源码 https://github.com/xieduo-ai/labor-ai-agent （Public / MIT / 65 次提交）。评审使用无需安装，现代浏览器直接访问即可；本地复现见仓库 README、.env.example 与 frontend/env.example。")
+P("在线体验：https://mingqi-75a2b.containers.snapdeploy.app/ （容器冷启动需等几秒再刷新）；Streamlit 复现版 https://labor-ai-agent-4k7w5pjajymvfsvwcdwkwd.streamlit.app/ ；源码 https://github.com/xieduo-ai/labor-ai-agent （Public / MIT / 65 次提交）。评审使用无需安装，现代浏览器直接访问即可；本地复现见仓库 README、.env.example 与 frontend/env.example。")
 T([
     ["入口", "使用方式（操作路径）", "得到什么"],
     ["劳动者助手 /agent", "首页点「我是劳动者」→ 选择「快速问答」或「深度分析」→ 用口语描述情况并提交", "带法条原文引用的回答、右栏法规与类案；深度模式额外展示执行计划与工具时间线，可逐步核对「先查依据、再算金额」"],
