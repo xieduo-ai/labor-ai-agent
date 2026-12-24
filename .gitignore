@@ -22,3 +22,22 @@ frontend/out/
 frontend/*.tsbuildinfo
 frontend/next-env.d.ts
 frontend/.env
+
+# RAG 四档实验缓存（模型输出，按需重建，不入库）
+eval/.rag_gain_cache/
+
+# 分析回放库（本地运行时产物；只存事件与结论，按需重建）
+data/replay/
+
+# 类案语料抓取的丢弃日志（运行产物，原文见 data/raw/cases/*.txt）
+data/raw/cases/_rejected.log
+
+# 文档/课件生成的中间物与产物（生成脚本按需本地保留，不入库）
+docx_build/
+.ppt-plan/
+projects/
+
+# 一次性调试产物（从 PDF / SVG 抽文本的临时脚本与结果）
+extract_svg_text.py
+pdf_text.txt
+svg_text.txt
