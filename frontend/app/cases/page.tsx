@@ -27,6 +27,7 @@ import { EvidencePanel } from "@/components/cases/EvidencePanel";
 import { VersionList } from "@/components/cases/VersionList";
 import { IssueCard } from "@/components/cases/IssueCard";
 import { Badge, Card, CASE_STATUS } from "@/components/cases/shared";
+import { useAgentStore } from "@/lib/store";
 
 // 文书与策略面板在首屏之下，按需加载，减少首屏 JS。
 const DocumentPanel = dynamic(
@@ -57,7 +58,10 @@ export default function CasesPage() {
   const [query, setQuery] = useState("");
   const [listLoading, setListLoading] = useState(true);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 选中案件放到 Zustand（sessionStorage 持久化）：刷新后仍回到上次看的案件。
+  // 注意用两个独立 selector，不要返回新数组，否则 useSyncExternalStore 会判定快照不稳定。
+  const selectedId = useAgentStore((s) => s.selectedCaseId);
+  const setSelectedId = useAgentStore((s) => s.setSelectedCaseId);
   const [caseData, setCaseData] = useState<CaseRecord | null>(null);
   const [strategy, setStrategy] = useState<CaseStrategy | null>(null);
   const [versions, setVersions] = useState<VersionItem[]>([]);
@@ -86,25 +90,6 @@ export default function CasesPage() {
     }
   }, []);
 
-  // 首屏加载列表：放在 async 里，避免在 effect 中同步 setState（react-hooks 规则）。
-  useEffect(() => {
-    let cancelled = false;
-    async function loadInitial() {
-      try {
-        const res = await listCases({ limit: 50 });
-        if (!cancelled) setItems(res.cases);
-      } catch (e) {
-        if (!cancelled) setError(errMessage(e));
-      } finally {
-        if (!cancelled) setListLoading(false);
-      }
-    }
-    void loadInitial();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const fetchCaseBundle = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
@@ -124,6 +109,38 @@ export default function CasesPage() {
     }
   }, []);
 
+  // 首屏：恢复会话状态 → 拉案件列表 → 自动打开上次看的案件。
+  // 放在 fetchCaseBundle 之后，避免在依赖数组里引用尚未初始化的 const。
+  useEffect(() => {
+    let cancelled = false;
+    async function loadInitial() {
+      // Zustand 开了 skipHydration，这里先显式恢复 sessionStorage
+      await useAgentStore.persist.rehydrate();
+      const persistedId = useAgentStore.getState().selectedCaseId;
+      try {
+        const res = await listCases({ limit: 50 });
+        if (cancelled) return;
+        setItems(res.cases);
+        if (!persistedId) return;
+        // 上次的案件还在就自动打开；已删除则清掉选中态，不留悬空高亮
+        if (res.cases.some((c) => c.case_id === persistedId)) {
+          setFormOpen(false);
+          void fetchCaseBundle(persistedId);
+        } else {
+          useAgentStore.getState().setSelectedCaseId(null);
+        }
+      } catch (e) {
+        if (!cancelled) setError(errMessage(e));
+      } finally {
+        if (!cancelled) setListLoading(false);
+      }
+    }
+    void loadInitial();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchCaseBundle]);
+
   const applyAnalysis = useCallback(
     async (res: CaseAnalysisResponse) => {
       setAnalysis(res);
@@ -138,7 +155,7 @@ export default function CasesPage() {
       setVersions(nextVersions.status === "fulfilled" ? nextVersions.value.versions : []);
       await refreshList(query);
     },
-    [query, refreshList]
+    [query, refreshList, setSelectedId]
   );
 
   function selectCase(id: string) {
