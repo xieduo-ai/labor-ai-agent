@@ -320,7 +320,7 @@ def _exec_tools(parsed: list[tuple], fact_audit: dict) -> list[dict]:
 
 
 def _run_tool_round(messages, user_message, tools_used, verified_articles, state, fact_audit,
-                    required_tool: str | None = None):
+                    amount_pool: set[float], required_tool: str | None = None):
     """跑一轮「模型决策 + 执行工具」，yield SSE 事件。
 
     返回模型这一轮是否请求了工具。抽出来是为了让主循环和自修复轮次共用
@@ -638,7 +638,8 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
     try:
         for rounds in range(1, MAX_ROUNDS + 1):
             if not (yield from _run_tool_round(
-                messages, all_user_text, tools_used, verified_articles, state, fact_audit
+                messages, all_user_text, tools_used, verified_articles, state, fact_audit,
+                amount_pool
             )):
                 break
 
@@ -668,6 +669,7 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             )
             yield from _run_tool_round(
                 messages, all_user_text, tools_used, verified_articles, state, fact_audit,
+                amount_pool,
                 required_tool="calc_compensation" if force_calc else None,
             )
             plan_audit = _plan_audit(state["plan"], tools_used)
