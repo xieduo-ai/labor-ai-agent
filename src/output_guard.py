@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import re
 
+from src import law_status
+
 GUARD_NOTICE = "AI 生成，不构成法律意见"
 
 # 边界提示：出现越界领域结论时补在回答末尾（只补一次）
@@ -173,6 +175,15 @@ def guard_text(text: str, allowed_amounts: set[float] | None = None) -> tuple[st
     hits: list[dict] = []
     out = text
 
+    # 已废止法规：最先处理。模型讲旧解释时条文本身是真的，只有确定性清单能判「它已失效」。
+    out, repealed = law_status.block(out)
+    if repealed:
+        hits.append({
+            "rule": "已废止法规",
+            "before": "、".join(h["name"] for h in repealed)[:80],
+            "after": "删除旧条文、改写为废止提示",
+        })
+
     out, leaked = _filter_leak(out)
     if leaked:
         hits.append({
@@ -230,9 +241,21 @@ class SentenceGuard:
         self.buf = ""
         self.hits: list[dict] = []
         self.allowed_amounts = allowed_amounts
+        # 流式下一个回答被拆成多句分别过闸，「该司法解释第十五条…」这种续述
+        # 单看一句命中不了法规名，所以记住「本篇已命中废止法规」，后续续述直接丢弃。
+        self.repealed_seen = False
 
     def _guarded(self, text: str) -> str:
+        if self.repealed_seen and law_status.FOLLOW_RE.search(text or ""):
+            self.hits.append({
+                "rule": "已废止法规",
+                "before": (text or "").strip()[:60],
+                "after": "删除对已废止解释的续述",
+            })
+            return ""
         clean, hits = guard_text(text, self.allowed_amounts)
+        if any(h["rule"] == "已废止法规" for h in hits):
+            self.repealed_seen = True
         self.hits.extend(hits)
         return clean
 

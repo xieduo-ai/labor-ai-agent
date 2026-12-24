@@ -43,6 +43,7 @@ from pydantic import BaseModel
 from src.audit import log_run as _log_run
 from src.audit import recent as _recent_runs
 from src.audit import text_hash
+from src import law_status
 from src.fact_slots import (
     collect_fact_audit,
     fact_context,
@@ -183,11 +184,19 @@ def _citation_audit(answer: str, whitelist: set[str]) -> dict:
     """
     cites = _ARTICLE_RE.findall(answer)
     bad = list(dict.fromkeys(c for c in cites if c not in whitelist))
+    # 已废止法规：条号核验只能证明「没检索到」，证明不了「这部解释已失效」，
+    # 所以单独用确定性清单再查一遍（见 src/law_status.py）。
+    repealed = law_status.find_repealed(answer)
     return {
         "total": len(cites),
         "verified": sum(1 for c in cites if c in whitelist),
         "unverified": bad,
         "whitelist": sorted(whitelist),
+        "repealed": [
+            {"name": r["name"], "doc_no": r["doc_no"], "repealed_on": r["repealed_on"],
+             "replaced_by": r["replaced_by"], "source_url": r["source_url"]}
+            for r in repealed
+        ],
     }
 
 
@@ -639,7 +648,7 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
         for rounds in range(1, MAX_ROUNDS + 1):
             if not (yield from _run_tool_round(
                 messages, all_user_text, tools_used, verified_articles, state, fact_audit,
-                amount_pool
+                amount_pool,
             )):
                 break
 
