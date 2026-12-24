@@ -179,6 +179,191 @@ test("证据条显示真实核验数字，保存后可回放（暂停/快进/非
   await expect(current).toContainText(/./);
 });
 
+/**
+ * 回放入口打桩：记录 save 请求体（用来断言 kind），列表与详情给固定数据。
+ * 三个页面（/agent、/review、/fuse）共用同一套后端接口，口径一致。
+ */
+async function stubReplay(page: import("@playwright/test").Page, kind: string, id: string) {
+  const captured: { kind?: string; label?: string; events?: unknown[] } = {};
+  await page.route("**/api/replay/**", async (route) => {
+    const url = route.request().url();
+    if (route.request().method() === "POST" && url.includes("/api/replay/save")) {
+      Object.assign(captured, JSON.parse(route.request().postData() ?? "{}"));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ id, event_count: 3, created_at: "2026-12-24T10:00:00" }),
+      });
+      return;
+    }
+    if (url.includes(`/api/replay/runs/${id}`)) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id,
+          kind,
+          label: "E2E 回放",
+          created_at: "2026-12-24T10:00:00",
+          events: [{ event: "start", total: 1 }],
+          summary: {},
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        runs: [{ id, kind, label: "E2E 回放", created_at: "2026-12-24T10:00:00", event_count: 1 }],
+      }),
+    });
+  });
+  return captured;
+}
+
+test("合同审查页保存本次事件流为 review 回放，保存后出现在回放列表", async ({ page }) => {
+  const captured = await stubReplay(page, "review", "review-e2e-1");
+
+  await page.route("**/api/review", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream; charset=utf-8" },
+      body: sse([
+        ["meta", { clauses: 1, clause_index: [{ seq: 1, label: "第二条", text: "试用期6个月。" }] }],
+        [
+          "clause",
+          {
+            index: 1,
+            total: 1,
+            items: [
+              {
+                clause: "试用期6个月。",
+                clause_label: "第二条",
+                seq: 1,
+                issue: "试用期超期（E2E 回放用例）",
+                risk_level: "高",
+                risk_type: "试用期",
+                suggestion: "按合同期限重新约定试用期。",
+                insufficient_basis: false,
+                legal_basis: [
+                  { law: "劳动合同法", article: "第十九条", quote: "…", exists: true, quote_ok: true },
+                ],
+                consequence: "超期部分按已履行期限支付赔偿金",
+              },
+            ],
+          },
+        ],
+        [
+          "done",
+          {
+            summary: {
+              clauses: 1,
+              failed: 0,
+              issues: 1,
+              high: 1,
+              mid: 0,
+              low: 0,
+              insufficient_basis: 0,
+              citation_valid_rate: 1,
+              quote_match_rate: 1,
+            },
+          },
+        ],
+      ]),
+    });
+  });
+
+  await page.goto("/review");
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "合同-回放.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("第一条 本合同为固定期限劳动合同。\n第二条 试用期6个月。", "utf-8"),
+  });
+
+  await expect(page.getByText(/E2E 回放用例/).first()).toBeVisible();
+  await page.getByTestId("save-replay").click();
+
+  const panel = page.getByTestId("replay-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText("回放模式，非实时")).toBeVisible();
+  await expect(panel.getByTestId("replay-run-item").first()).toBeVisible();
+  // 保存的类型是 review，不是借用 agent 通道
+  expect(captured.kind).toBe("review");
+});
+
+test("多源核对页保存本次事件流为 fuse 回放，保存后出现在回放列表", async ({ page }) => {
+  const captured = await stubReplay(page, "fuse", "fuse-e2e-1");
+
+  const TABLE = {
+    sources: [
+      {
+        id: "src-1",
+        kind: "audio",
+        kind_label: "语音",
+        label: "语音转写",
+        timepoint: null,
+        chars: 20,
+        ok: true,
+        dropped: false,
+      },
+    ],
+    slots: [
+      {
+        key: "monthly_wage",
+        label: "月薪",
+        status: "single",
+        value: 8000,
+        display: "8000 元/月",
+        candidates: [
+          {
+            source_id: "src-1",
+            source_label: "语音转写",
+            kind: "audio",
+            kind_label: "语音",
+            timepoint: null,
+            quote: "我月薪是8000元",
+            value: 8000,
+            display: "8000 元/月",
+            confidence: 0.9,
+          },
+        ],
+        groups: 1,
+      },
+    ],
+    conflicts: [],
+    summary: { sources: 1, dropped: 0, slots: 1, agreed: 0, conflicts: 0, missing: 0 },
+    open_conflicts: 0,
+  };
+
+  await page.route("**/api/fuse/stream", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream; charset=utf-8" },
+      body: sse([
+        ["start", { total: 1, files: 0, transcripts: 1 }],
+        ["source_start", { index: 1, total: 1, kind: "audio", label: "语音转写", timepoint: null }],
+        ["source_done", { index: 1, label: "语音转写", chars: 20, slots: ["monthly_wage"], ms: 0 }],
+        ["facts", { table: TABLE }],
+        ["done", { summary: TABLE.summary, degraded: false, ms: 10 }],
+      ]),
+    });
+  });
+
+  await page.goto("/fuse");
+  await page.getByPlaceholder(/点麦克风说出关键事实/).fill("我月薪是8000元");
+  await page.getByTestId("fuse-submit").click();
+
+  await expect(page.getByTestId("fuse-table")).toBeVisible();
+  await page.getByTestId("save-replay").click();
+
+  const panel = page.getByTestId("replay-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText("回放模式，非实时")).toBeVisible();
+  await expect(panel.getByTestId("replay-run-item").first()).toBeVisible();
+  expect(captured.kind).toBe("fuse");
+});
+
 test("证据条在缺少核验数据时省略对应项，不显示 0/0", async ({ page }) => {
   await page.route("**/api/review", async (route) => {
     await route.fulfill({

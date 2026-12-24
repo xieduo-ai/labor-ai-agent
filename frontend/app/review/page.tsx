@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import {
   errMessage,
+  saveReplay,
   streamReview,
   type ClauseRef,
   type ContractFacts,
@@ -14,6 +15,7 @@ import {
 import { FactsCard, NewRuleBanner, ReviewBoard, ReviewStats } from "@/components/ReviewParts";
 import { EvidenceBar } from "@/components/EvidenceBar";
 import { ExportReport, ExportRevision } from "@/components/ExportReport";
+import { ReplayPanel } from "@/components/ReplayPanel";
 import dynamic from "next/dynamic";
 
 // TTS 朗读按钮：按需加载，不进首屏 bundle
@@ -56,6 +58,13 @@ export default function ReviewPage() {
   // 三模态联动：演示模式（语音提问 → 拍照 → 自动审查 → TTS 朗读）
   const [demoMode, setDemoMode] = useState(false);
   const [demoStep, setDemoStep] = useState<string>("");
+
+  // 回放：留存本次审查的事件流，保存后交给 ReplayPanel 重播（不重跑模型）
+  const eventsRef = useRef<Array<Record<string, unknown>>>([]);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [savedRunId, setSavedRunId] = useState<string | null>(null);
+  const [savingReplay, setSavingReplay] = useState(false);
+  const [replayError, setReplayError] = useState("");
 
   // 流式每到达一条就 setState，缓存派生列表避免重复过滤整个数组
   const riskItems = useMemo(
@@ -119,12 +128,17 @@ export default function ReviewPage() {
   async function start(payload: { text: string } | FormData, path?: string) {
     setLoading(true);
     reset();
+    eventsRef.current = [];
+    setSavedRunId(null);
+    setReplayError("");
     setRunId((n) => n + 1);
     setTiming({ start_at: Date.now(), extract_at: null, first_clause_at: null, done_at: null });
     const ac = new AbortController();
     abortRef.current = ac;
     try {
       await streamReview(payload, (ev) => {
+        // 原样留存事件流，供「保存并回放」（后端落库前会洗掉合同原文与条款原文）
+        eventsRef.current.push(ev as unknown as Record<string, unknown>);
         switch (ev.event) {
           case "extract_start":
             setStage("reading");
@@ -192,6 +206,45 @@ export default function ReviewPage() {
   async function run() {
     if (text.trim().length < 30) return;
     await start({ text });
+  }
+
+  /**
+   * 保存本次审查的事件流并打开回放面板。
+   * 回放只重播已落库的事件，不重跑模型；落库前后端会洗掉合同原文与条款原文
+   * （src/replay_store.py），所以回放里只有过程与结论，没有合同内容。
+   */
+  async function saveAndReplay() {
+    if (eventsRef.current.length === 0) return;
+    setSavingReplay(true);
+    setReplayError("");
+    try {
+      const res = await saveReplay(
+        "review",
+        summary ? `合同审查 · ${summary.clauses} 条 · ${summary.issues} 项风险` : "一次合同审查",
+        eventsRef.current,
+        summary
+          ? {
+              clauses: summary.clauses,
+              failed: summary.failed,
+              issues: summary.issues,
+              high: summary.high,
+              mid: summary.mid,
+              low: summary.low,
+              insufficient_basis: summary.insufficient_basis,
+              citation_valid_rate: summary.citation_valid_rate,
+              quote_match_rate: summary.quote_match_rate,
+              elapsed_ms:
+                timing?.start_at && timing?.done_at ? timing.done_at - timing.start_at : null,
+            }
+          : null
+      );
+      setSavedRunId(res.id);
+      setReplayOpen(true);
+    } catch (e) {
+      setReplayError(errMessage(e));
+    } finally {
+      setSavingReplay(false);
+    }
   }
 
   /** 按文件类型选通道：图片走多模态识别，PDF/txt 走文本抽取 */
@@ -403,6 +456,15 @@ export default function ReviewPage() {
               {/* AI 生成标识：绝对化承诺与越界意见已在服务端被改写，这里做用户可见提示 */}
               <p className="mt-1 text-[10px] text-slate-400">AI 生成，不构成法律意见</p>
               <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  data-testid="save-replay"
+                  onClick={() => void saveAndReplay()}
+                  disabled={savingReplay}
+                  className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {savingReplay ? "保存中…" : "保存并回放"}
+                </button>
                 <ExportReport items={items} summary={summary} />
                 {revisions.length > 0 && (
                   <ExportRevision clauseIndex={clauseIndex} revisions={revisions} />
@@ -417,6 +479,7 @@ export default function ReviewPage() {
                   />
                 )}
               </div>
+              {replayError && <p className="mt-1 text-right text-[11px] text-red-600">{replayError}</p>}
             </>
           )}
 
@@ -463,6 +526,13 @@ export default function ReviewPage() {
           />
         </section>
       )}
+
+      {/* 分析回放：只重播已保存的事件，不重新调用模型 */}
+      <ReplayPanel
+        open={replayOpen}
+        onClose={() => setReplayOpen(false)}
+        initialRunId={savedRunId}
+      />
     </div>
   );
 }

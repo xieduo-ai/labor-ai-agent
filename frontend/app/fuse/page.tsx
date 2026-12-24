@@ -5,10 +5,12 @@ import { useCallback, useRef, useState } from "react";
 
 import { FactTablePanel } from "@/components/fuse/FactTablePanel";
 import { EvidenceBar } from "@/components/EvidenceBar";
+import { ReplayPanel } from "@/components/ReplayPanel";
 import { VideoPicker, type FrameShot } from "@/components/fuse/VideoFrames";
 import {
   errMessage,
   resolveFuse,
+  saveReplay,
   streamFuse,
   type FuseSourceInfo,
   type FuseTable,
@@ -59,6 +61,13 @@ export default function FusePage() {
 
   const abortRef = useRef<AbortController | null>(null);
 
+  // 回放：原样留存本次核对的事件流，保存后交给 ReplayPanel 重播（不重跑模型）
+  const eventsRef = useRef<Array<Record<string, unknown>>>([]);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [savedRunId, setSavedRunId] = useState<string | null>(null);
+  const [savingReplay, setSavingReplay] = useState(false);
+  const [replayError, setReplayError] = useState("");
+
   const total = images.length + frames.length + (audioText.trim() ? 1 : 0) +
     (statement.trim() ? 1 : 0);
 
@@ -92,6 +101,9 @@ export default function FusePage() {
     setTable(null);
     setDegraded(false);
     setRunning(true);
+    eventsRef.current = [];
+    setSavedRunId(null);
+    setReplayError("");
 
     const fd = new FormData();
     const meta: Array<{ label: string; kind: string; timepoint: number | null }> = [];
@@ -115,6 +127,8 @@ export default function FusePage() {
     abortRef.current = ctrl;
     try {
       await streamFuse(fd, (ev) => {
+        // 原样留存事件流，供「保存并回放」（后端落库前会洗掉原话与识别文本）
+        eventsRef.current.push(ev as unknown as Record<string, unknown>);
         switch (ev.event) {
           case "start":
             setNotes((n) => [...n, `共 ${ev.total} 路材料，开始逐路处理`]);
@@ -198,6 +212,44 @@ export default function FusePage() {
     }
   }
 
+  /**
+   * 保存本次核对的事件流并打开回放面板。
+   * 回放只重播已落库的事件，不重跑模型；落库前后端会洗掉原话与识别文本
+   * （src/replay_store.py），所以回放里只有过程与事实表结论，没有材料原文。
+   */
+  async function saveAndReplay() {
+    if (eventsRef.current.length === 0) return;
+    setSavingReplay(true);
+    setReplayError("");
+    try {
+      const res = await saveReplay(
+        "fuse",
+        table
+          ? `多源核对 · ${table.summary.sources} 路 · ${table.summary.slots} 项事实`
+          : "一次多源核对",
+        eventsRef.current,
+        table
+          ? {
+              sources: table.summary.sources,
+              slots: table.summary.slots,
+              agreed: table.summary.agreed,
+              conflicts: table.summary.conflicts,
+              open_conflicts: table.open_conflicts ?? table.summary.conflicts,
+              dropped: table.summary.dropped,
+              degraded,
+              elapsed_ms: elapsed,
+            }
+          : null
+      );
+      setSavedRunId(res.id);
+      setReplayOpen(true);
+    } catch (e) {
+      setReplayError(errMessage(e));
+    } finally {
+      setSavingReplay(false);
+    }
+  }
+
   function addImages(files: FileList | null) {
     if (!files) return;
     const next = Array.from(files).slice(0, 4).map((file) => ({
@@ -222,6 +274,9 @@ export default function FusePage() {
     setError("");
     setDegraded(false);
     setElapsed(0);
+    eventsRef.current = [];
+    setSavedRunId(null);
+    setReplayError("");
   }
 
   return (
@@ -347,11 +402,27 @@ export default function FusePage() {
             >
               清空
             </button>
+            {table && (
+              <button
+                type="button"
+                data-testid="save-replay"
+                onClick={() => void saveAndReplay()}
+                disabled={savingReplay || running}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:border-worker hover:text-worker disabled:opacity-50"
+              >
+                {savingReplay ? "保存中…" : "保存并回放"}
+              </button>
+            )}
           </div>
 
           {error && (
             <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
               {error}
+            </p>
+          )}
+          {replayError && (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {replayError}
             </p>
           )}
         </section>
@@ -475,6 +546,13 @@ export default function FusePage() {
           )}
         </section>
       </div>
+
+      {/* 分析回放：只重播已保存的事件，不重新调用模型 */}
+      <ReplayPanel
+        open={replayOpen}
+        onClose={() => setReplayOpen(false)}
+        initialRunId={savedRunId}
+      />
     </main>
   );
 }
