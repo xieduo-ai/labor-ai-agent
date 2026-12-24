@@ -12,6 +12,7 @@ import {
   type RevisionResult,
 } from "@/lib/api";
 import { FactsCard, NewRuleBanner, ReviewBoard, ReviewStats } from "@/components/ReviewParts";
+import { EvidenceBar } from "@/components/EvidenceBar";
 import { ExportReport, ExportRevision } from "@/components/ExportReport";
 import dynamic from "next/dynamic";
 
@@ -62,6 +63,20 @@ export default function ReviewPage() {
     [items]
   );
   const cleanCount = items.length - riskItems.length;
+
+  // 证据条：引用核验从条款的 legal_basis 里数（exists=该条在语料库中真实存在），
+  // 不采信模型自述；没有引用时返回 null，让证据条整条省略而不是显示 0/0。
+  const citationStats = useMemo(() => {
+    let total = 0;
+    let verified = 0;
+    for (const it of items) {
+      for (const b of it.legal_basis || []) {
+        total += 1;
+        if (b.exists) verified += 1;
+      }
+    }
+    return total > 0 ? { verified, total } : null;
+  }, [items]);
 
   async function runDemoFlow() {
     if (demoMode) return;
@@ -360,7 +375,33 @@ export default function ReviewPage() {
           {/* 汇总：done 事件到达后显示（统计卡/失败提示/引用指标已抽成可复用组件） */}
           {summary && (
             <>
+              <EvidenceBar
+                className="mb-2"
+                citation={citationStats}
+                durationMs={
+                  timing?.start_at && timing?.done_at ? timing.done_at - timing.start_at : null
+                }
+                degraded={summary.failed > 0}
+                degradedLabel={`${summary.failed} 条审查失败`}
+                extra={[
+                  { key: "clauses", label: "条款", value: `${summary.clauses}`, tone: "muted" },
+                  ...(summary.quote_match_rate === null
+                    ? []
+                    : [
+                        {
+                          key: "quotes",
+                          label: "摘录逐字",
+                          value: `${Math.round(summary.quote_match_rate * 100)}%`,
+                          tone: (summary.quote_match_rate >= 0.99 ? "ok" : "warn") as
+                            | "ok"
+                            | "warn",
+                        },
+                      ]),
+                ]}
+              />
               <ReviewStats summary={summary} cleanCount={cleanCount} />
+              {/* AI 生成标识：绝对化承诺与越界意见已在服务端被改写，这里做用户可见提示 */}
+              <p className="mt-1 text-[10px] text-slate-400">AI 生成，不构成法律意见</p>
               <div className="flex flex-wrap justify-end gap-2">
                 <ExportReport items={items} summary={summary} />
                 {revisions.length > 0 && (

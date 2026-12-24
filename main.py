@@ -17,6 +17,8 @@
     POST /api/transcribe   语音录音转文字（服务端 ASR，返回 JSON）
     POST /api/fuse/stream  多源事实融合（图片/视频帧 + 语音文本 + 陈述，SSE 流式）
     POST /api/fuse/resolve 冲突确认后写回事实表（JSON）
+    POST /api/replay/save  保存一次分析的事件流（只存事件与结论，不存原始合同文本）
+    GET  /api/replay/runs  回放列表；/api/replay/runs/{run_id} 单次回放事件流
     POST /api/cases/analyze 案件分析并落库（带 case_id 续办）
     GET  /api/cases        案件列表；/{case_id} 详情；/versions 版本
     GET  /api/cases/{case_id}/strategy 主张组合 + 风险评分 + 可主张区间（只读）
@@ -48,6 +50,7 @@ from api.agent import router as agent_router
 from api.cases import router as cases_router
 from api.fuse_stream import stream_fuse
 from api.review_stream import stream_review, stream_vision_review
+from api.replay import router as replay_router
 from api.search_viz import router as search_viz_router
 from src import fusion
 from src.case_index import search_cases
@@ -59,6 +62,7 @@ app = FastAPI(title="用工合规 AI Agent API", version="2.3.0")
 app.include_router(agent_router)
 app.include_router(cases_router)
 app.include_router(search_viz_router)
+app.include_router(replay_router)
 
 # 前端与后端分属两个域名（如 Railway 上两个服务），比赛期间先放开，上线后收紧到具体域名
 app.add_middleware(

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="640" viewBox="0 0 980 640" role="img" aria-label="可核验约束式 RAG 架构图">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.4; }
+      .gate { fill: #f0fdfa; stroke: #0f766e; stroke-width: 1.6; }
+      .audit { fill: #f8fafc; stroke: #94a3b8; stroke-width: 1.3; stroke-dasharray: 5 3; }
+      .stop { fill: #fff7ed; stroke: #c2410c; stroke-width: 1.4; }
+      .t { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; fill: #0f172a; }
+      .h { font-size: 15px; font-weight: 700; }
+      .s { font-size: 12px; fill: #475569; }
+      .lbl { font-size: 11px; fill: #64748b; }
+      .arrow { stroke: #475569; stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect width="980" height="640" fill="#ffffff"/>
+  <text class="t h" x="32" y="38">可核验约束式 RAG（VC-RAG）：生成权收窄到可核验的边界内</text>
+  <text class="t s" x="32" y="60">模型只做「选择与表达」，事实 / 金额 / 依据 / 边界由确定性组件给出，每个结论都能被审计复算</text>
+
+  <!-- 用户问题 -->
+  <rect class="box" x="32" y="84" width="250" height="66" rx="10"/>
+  <text class="t h" x="48" y="110">① 用户问题（口语）</text>
+  <text class="t s" x="48" y="132">「公司把我开了不给钱」</text>
+
+  <!-- 领域边界 -->
+  <rect class="gate" x="330" y="84" width="290" height="66" rx="10"/>
+  <text class="t h" x="346" y="110">② 领域边界 · src/domain_guard.py</text>
+  <text class="t s" x="346" y="132">只接劳动关系；越界直接短路，不检索不生成</text>
+
+  <rect class="stop" x="672" y="84" width="270" height="66" rx="10"/>
+  <text class="t h" x="688" y="110">边界话术（确定性）</text>
+  <text class="t s" x="688" y="132">不套劳动法框架、不引条号、不构成法律意见</text>
+
+  <path class="arrow" d="M 282 117 L 326 117"/>
+  <path class="arrow" d="M 620 117 L 668 117"/>
+  <text class="t lbl" x="626" y="108">领域外</text>
+
+  <!-- 检索层 -->
+  <rect class="box" x="330" y="182" width="612" height="96" rx="10"/>
+  <text class="t h" x="346" y="208">③ 检索层（只召回，不下结论）</text>
+  <text class="t s" x="346" y="232">口语扩展 / 词典改写 → 向量 + BM25 双路召回 → RRF 融合 → 双视角交叉重排（src/retrieve.py）</text>
+  <text class="t s" x="346" y="254">类案独立索引：混合召回 + 重排门控 + 来源等级加权（src/case_index.py，21 条：指导案例 4 / 典型案例 17）</text>
+
+  <path class="arrow" d="M 475 150 L 475 178"/>
+  <text class="t lbl" x="483" y="170">领域内</text>
+
+  <!-- 四条边界 -->
+  <rect class="gate" x="330" y="308" width="612" height="150" rx="10"/>
+  <text class="t h" x="346" y="334">④ 四条确定性边界（进程内规则，不依赖提示词自律）</text>
+  <text class="t s" x="346" y="360">A 条文闭集：14 部法规 678 条，回答里的条号必须在本轮检索命中白名单内（src/retrieve.py）</text>
+  <text class="t s" x="346" y="384">B 金额只走计算器：金额来自 src/compensation.py；参数与用户原话冲突则拦截并标 fact_check=blocked（src/fact_slots.py）</text>
+  <text class="t s" x="346" y="408">C 解除只走 39 / 40 / 41 路由：先分情形再下结论，不做一刀切判定</text>
+  <text class="t s" x="346" y="432">D 结论必须挂引用：无检索依据走「依据不足」拒答，不编结论（src/qa.py）</text>
+
+  <path class="arrow" d="M 636 278 L 636 304"/>
+
+  <!-- 生成 -->
+  <rect class="box" x="32" y="308" width="250" height="150" rx="10"/>
+  <text class="t h" x="48" y="334">⑤ 生成（模型只做表达）</text>
+  <text class="t s" x="48" y="358">规划 → 工具调用 → 结构化回答</text>
+  <text class="t s" x="48" y="380">一、核心结论</text>
+  <text class="t s" x="48" y="400">二、法律分析（表格 + 条号）</text>
+  <text class="t s" x="48" y="420">三、行动建议</text>
+  <text class="t s" x="48" y="442">（api/agent.py，MAX_ROUNDS = 5）</text>
+
+  <path class="arrow" d="M 282 383 L 326 383"/>
+
+  <!-- 审计层 -->
+  <rect class="audit" x="32" y="490" width="910" height="86" rx="10"/>
+  <text class="t h" x="48" y="516">⑥ 审计与安全闸（结论敢被人查）</text>
+  <text class="t s" x="48" y="540">引用审计 citation_audit（条号逐条对白名单）· 计划审计 plan_audit（计划步骤是否被工具兑现）· 事实审计 fact_audit（时间 / 金额是否有原话出处）</text>
+  <text class="t s" x="48" y="562">输出安全闸 src/output_guard.py：绝对化承诺 / 越界意见 / 提示词复述 / 无出处金额改写为限定表述，流式按句缓冲不切字</text>
+
+  <path class="arrow" d="M 157 458 L 157 486"/>
+  <path class="arrow" d="M 636 458 L 636 486"/>
+
+  <!-- 落库 -->
+  <rect class="box" x="32" y="598" width="910" height="34" rx="10"/>
+  <text class="t s" x="48" y="620">⑦ 落库与回放：案件版本链（src/case_store.py，支持回滚）· 分析事件流回放（src/replay_store.py：只存事件与结论，不存原始合同文本）</text>
+</svg>

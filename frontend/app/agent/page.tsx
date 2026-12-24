@@ -5,20 +5,25 @@ import dynamic from "next/dynamic";
 import {
   askQA,
   errMessage,
+  saveReplay,
   streamAgent,
   type AgentStreamEvent,
   type CitationAudit,
   type FactAudit,
+  type GuardAudit,
   type PlanAudit,
 } from "@/lib/api";
+import { ReplayPanel } from "@/components/ReplayPanel";
 import { AgentPlan } from "@/components/AgentPlan";
 import { AgentAuditPanel } from "@/components/AgentAuditPanel";
 import { StructuredAnswer } from "@/components/StructuredAnswer";
+import { EvidenceBar } from "@/components/EvidenceBar";
 import { RelatedPanel, type RelatedLaw } from "@/components/RelatedPanel";
 import { IconRail } from "@/components/agent/IconRail";
 import { ResultDetail, argsText, type ToolStep } from "@/components/agent/ToolTrace";
 import { AgentTimeline } from "@/components/agent/AgentTimeline";
 import { JUDGMENT_CASES, COMMON_DISPUTES, type JudgmentCase } from "@/data/caseRefs";
+import { turnCount, useAgentStore } from "@/lib/store";
 
 // 语音模块含浏览器 API 探测，按需要时才下载（代码分割，不进首屏 bundle）。
 const VoiceInput = dynamic(
@@ -79,6 +84,16 @@ export default function AgentPage() {
   const [plan, setPlan] = useState<{ goal: string; steps: string[] } | null>(null);
   const [laws, setLaws] = useState<RelatedLaw[]>([]);
   const [citationAudit, setCitationAudit] = useState<CitationAudit | null>(null);
+  const [guardAudit, setGuardAudit] = useState<GuardAudit | null>(null);
+  // 证据条用的耗时：从请求发出到 done 事件到达，由前端计时（后端 done 不带耗时字段）
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const startedAtRef = useRef(0);
+  // 回放：原样留存本次事件流，保存后交给 ReplayPanel 重播
+  const eventsRef = useRef<Array<Record<string, unknown>>>([]);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [savedRunId, setSavedRunId] = useState<string | null>(null);
+  const [savingReplay, setSavingReplay] = useState(false);
+  const [replayError, setReplayError] = useState("");
   const [planAudit, setPlanAudit] = useState<PlanAudit | null>(null);
   const [factAudit, setFactAudit] = useState<FactAudit | null>(null);
   const [factBlocks, setFactBlocks] = useState(0);
@@ -90,8 +105,9 @@ export default function AgentPage() {
   // 模式：deep=工具链+资料栏（默认，功能最全）；quick=单次检索快答，不进工具链、不渲染执行过程
   const [mode, setMode] = useState<"deep" | "quick">("deep");
   const abortRef = useRef<AbortController | null>(null);
-  // 仅保存真实对话轮次；发送时复制，避免流式更新污染本轮请求。
-  const historyRef = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  // 对话历史存在 Zustand（sessionStorage 持久化），刷新后多轮事实继承不丢。
+  // 发送时用 getState() 取快照，避免流式更新污染本轮请求。
+  const history = useAgentStore((s) => s.history);
 
   const completedCount = useMemo(() => steps.filter((s) => s.status === "done").length, [steps]);
   const speakText = useMemo(() => answer.replace(/\*\*/g, ""), [answer]);
@@ -156,11 +172,19 @@ export default function AgentPage() {
     setLastQuestion(msg);
     setInput("");
     setProcessOpen(false);
+    setElapsedMs(0);
+    startedAtRef.current = Date.now();
+    eventsRef.current = [];
+    setSavedRunId(null);
+    setReplayError("");
+
+    // 快问答与深分析共用同一份历史快照；后端靠它做多轮事实继承。
+    const historySnapshot = [...useAgentStore.getState().history];
 
     // 快速问答：单次检索 + 单次生成，不进工具链，也不渲染「执行过程」时间线。
     if (mode === "quick") {
       try {
-        const data = await askQA(msg, [...historyRef.current]);
+        const data = await askQA(msg, historySnapshot);
         setAnswer(data.answer);
         setLaws(
           (data.sources ?? []).map((s) => ({
@@ -174,10 +198,9 @@ export default function AgentPage() {
         if (data.in_domain === false) {
           setDomain({ in_domain: false, topic: data.topic ?? "", notice: data.notice ?? "" });
         }
-        historyRef.current.push(
-          { role: "user", content: msg },
-          { role: "assistant", content: data.answer }
-        );
+        const { appendTurn } = useAgentStore.getState();
+        appendTurn({ role: "user", content: msg });
+        appendTurn({ role: "assistant", content: data.answer });
       } catch (e) {
         setError(errMessage(e));
       } finally {
@@ -196,7 +219,9 @@ export default function AgentPage() {
     let finalAnswer = "";
     let streamFailed = false;
     try {
-      await streamAgent({ message: msg, history: [...historyRef.current] }, (ev: AgentStreamEvent) => {
+      await streamAgent({ message: msg, history: historySnapshot }, (ev: AgentStreamEvent) => {
+        // 原样留存事件流，供「保存并回放」使用（回放不重跑模型，见 components/ReplayPanel.tsx）
+        eventsRef.current.push(ev as unknown as Record<string, unknown>);
         switch (ev.event) {
           case "domain":
             setDomain({
@@ -246,8 +271,10 @@ export default function AgentPage() {
             setRounds(ev.rounds);
             setCitationAudit(ev.citation_audit ?? null);
             setPlanAudit(ev.plan_audit ?? null);
+            setGuardAudit(ev.guard_audit ?? null);
             if (ev.fact_audit) setFactAudit(ev.fact_audit);
             setFactBlocks(ev.fact_blocks ?? 0);
+            if (startedAtRef.current) setElapsedMs(Date.now() - startedAtRef.current);
             break;
           case "error":
             streamFailed = true;
@@ -256,10 +283,9 @@ export default function AgentPage() {
         }
       }, ac.signal);
       if (!streamFailed && finalAnswer.trim()) {
-        historyRef.current.push(
-          { role: "user", content: msg },
-          { role: "assistant", content: finalAnswer }
-        );
+        const { appendTurn } = useAgentStore.getState();
+        appendTurn({ role: "user", content: msg });
+        appendTurn({ role: "assistant", content: finalAnswer });
       }
     } catch (e) {
       setError(errMessage(e));
@@ -271,14 +297,39 @@ export default function AgentPage() {
 
   const newChat = useCallback(() => {
     abortRef.current?.abort();
-    historyRef.current = [];
+    useAgentStore.getState().clearHistory();
     setInput(""); setSteps([]); setAnswer(""); setError(""); setRounds(0);
     setExpanded(null); setPlan(null); setLaws([]); setCitationAudit(null); setLastQuestion("");
     setPlanAudit(null); setFactAudit(null); setFactBlocks(0); setRepairReasons([]);
+    setGuardAudit(null);
     setDomain(null); setProcessOpen(false); setLoading(false);
   }, []);
 
   const askExample = useCallback((q: string) => { void run(q); }, [run]);
+
+  /** 保存本次分析的事件流（不存原始合同文本，后端会再洗一遍）并打开回放面板 */
+  const saveAndReplay = useCallback(async () => {
+    if (eventsRef.current.length === 0) return;
+    setSavingReplay(true);
+    setReplayError("");
+    try {
+      const res = await saveReplay("agent", lastQuestion || "一次助手分析", eventsRef.current, {
+        tools_used: steps.filter((s) => s.status === "done").map((s) => s.tool),
+        rounds,
+        citation_audit: citationAudit ?? null,
+        plan_audit: planAudit ?? null,
+        fact_blocks: factBlocks,
+        guard_audit: guardAudit ?? null,
+        elapsed_ms: elapsedMs,
+      });
+      setSavedRunId(res.id);
+      setReplayOpen(true);
+    } catch (e) {
+      setReplayError(errMessage(e));
+    } finally {
+      setSavingReplay(false);
+    }
+  }, [lastQuestion, steps, rounds, citationAudit, planAudit, factBlocks, guardAudit, elapsedMs]);
 
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] bg-white">
@@ -304,6 +355,14 @@ export default function AgentPage() {
             </div>
           </div>
           <span className="hidden text-[11px] text-slate-400 sm:inline">14 部法规 · 678 条原文</span>
+          {turnCount(history) > 0 && (
+            <span
+              title="对话历史存在 sessionStorage，刷新后仍可继续追问；点「新建对话」清空"
+              className="hidden rounded-md bg-emerald-50 px-2 py-1 text-[10px] font-medium text-emerald-700 md:inline"
+            >
+              已保留 {turnCount(history)} 轮上下文
+            </span>
+          )}
           <button onClick={() => setPanelOpen(!panelOpen)}
             className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] text-slate-600 hover:border-brand hover:text-brand">
             {panelOpen ? "收起资料" : "相关资料"}
@@ -493,8 +552,42 @@ export default function AgentPage() {
                   <div className="text-[12px] font-medium text-slate-500">
                     {outOfDomain ? "常识性提示（不构成法律意见）" : "回答"}
                   </div>
+                  {!loading && (
+                    <button
+                      type="button"
+                      data-testid="save-replay"
+                      onClick={() => void saveAndReplay()}
+                      disabled={savingReplay || !answer.trim()}
+                      className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      {savingReplay ? "保存中…" : "保存并回放"}
+                    </button>
+                  )}
+                  {replayError && (
+                    <span className="text-[11px] text-red-600">{replayError}</span>
+                  )}
                   {!loading && <SpeakButton text={speakText} />}
                 </div>
+                {/* 统一证据条：数字全部来自 done 事件（引用/计划/事实闸/安全闸）与前端计时 */}
+                {!outOfDomain && (
+                  <EvidenceBar
+                    className="mb-3"
+                    citation={
+                      citationAudit
+                        ? { verified: citationAudit.verified, total: citationAudit.total }
+                        : null
+                    }
+                    plan={
+                      planAudit && planAudit.planned > 0
+                        ? { covered: planAudit.covered, planned: planAudit.planned }
+                        : null
+                    }
+                    factBlocks={loading ? null : factBlocks}
+                    tools={{ used: completedCount, rounds: rounds || undefined }}
+                    durationMs={!loading ? elapsedMs : null}
+                    guardHits={guardAudit ? guardAudit.hits : null}
+                  />
+                )}
                 {/* 领域外只给固定常识性说明，用普通段落，不套「核心结论/法律分析/行动建议」卡片 */}
                 {outOfDomain ? (
                   <div className="whitespace-pre-line text-[13px] leading-[1.9] text-slate-700">
@@ -529,6 +622,18 @@ export default function AgentPage() {
                       <div className="h-3 w-3/4 animate-pulse rounded bg-slate-100" />
                       <div className="h-3 w-2/3 animate-pulse rounded bg-slate-100" />
                       <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100" />
+                    </div>
+                  </div>
+                )}
+                {guardAudit && guardAudit.hits > 0 && !loading && (
+                  <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-[11px] leading-relaxed text-sky-900">
+                    <div className="font-medium">
+                      输出安全闸 · 已改写 {guardAudit.hits} 处绝对化或越界表述
+                    </div>
+                    <div className="mt-1 text-[10.5px] opacity-80">
+                      命中规则：
+                      {Object.entries(guardAudit.rules).map(([k, v]) => `${k}×${v}`).join("、")}。
+                      原文中的「保证胜诉 / 一定能拿 N 万 / 肯定归你」等已换成带限定的表述。
                     </div>
                   </div>
                 )}
@@ -620,6 +725,13 @@ export default function AgentPage() {
           />
         </div>
       )}
+
+      {/* 分析回放：只重播已保存的事件，不重新调用模型 */}
+      <ReplayPanel
+        open={replayOpen}
+        onClose={() => setReplayOpen(false)}
+        initialRunId={savedRunId}
+      />
     </div>
   );
 }

@@ -205,8 +205,19 @@ export type AgentStreamEvent =
       /** 本次是否触发过自修复 */
       repaired?: boolean;
       repair_reasons?: string[];
+      /** 输出安全闸命中记录：绝对化承诺/越界意见已在服务端被改写 */
+      guard_audit?: GuardAudit;
     }
   | { event: "error"; message: string };
+
+/** 输出安全闸（src/output_guard.py）的命中摘要 */
+export interface GuardAudit {
+  hits: number;
+  /** 规则名 -> 命中次数 */
+  rules: Record<string, number>;
+  details: Array<{ rule: string; before: string; after: string }>;
+  notice: string;
+}
 
 /** 后端把回答里每个条号与本次 search_law 命中做比对的结果 */
 export interface CitationAudit {
@@ -550,6 +561,71 @@ export async function fetchSearchViz(question: string, topK = 6): Promise<Search
       /* 非 JSON 错误体 */
     }
     throw new Error(detail || `检索失败（HTTP ${r.status}）`);
+  }
+  return r.json();
+}
+
+// ---------- 分析回放（/api/replay/*） ----------
+
+/** 一次已保存的分析（只回元数据） */
+export interface ReplayRunMeta {
+  id: string;
+  kind: "agent" | "review" | "fuse" | string;
+  label: string;
+  created_at: string;
+  event_count: number;
+}
+
+/** 单次回放：事件流 + 汇总。事件体与 SSE 帧同名（token/step/done…） */
+export interface ReplayRun {
+  id: string;
+  kind: string;
+  label: string;
+  created_at: string;
+  events: Array<{ event: string; [k: string]: unknown }>;
+  summary: Record<string, unknown>;
+}
+
+export async function saveReplay(
+  kind: string,
+  label: string,
+  events: Array<Record<string, unknown>>,
+  summary?: Record<string, unknown> | null
+): Promise<{ id: string; event_count: number; created_at: string }> {
+  const r = await fetch(`${API_BASE}/api/replay/save`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, label, events, summary: summary ?? null }),
+  });
+  if (!r.ok) {
+    let detail = "";
+    try {
+      detail = (await r.json()).detail || "";
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    throw new Error(detail || `保存失败（HTTP ${r.status}）`);
+  }
+  return r.json();
+}
+
+export async function listReplays(limit = 20): Promise<ReplayRunMeta[]> {
+  const r = await fetch(`${API_BASE}/api/replay/runs?limit=${limit}`);
+  if (!r.ok) throw new Error("回放列表读取失败");
+  const data = await r.json();
+  return (data.runs ?? []) as ReplayRunMeta[];
+}
+
+export async function fetchReplay(runId: string): Promise<ReplayRun> {
+  const r = await fetch(`${API_BASE}/api/replay/runs/${encodeURIComponent(runId)}`);
+  if (!r.ok) {
+    let detail = "";
+    try {
+      detail = (await r.json()).detail || "";
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    throw new Error(detail || `回放读取失败（HTTP ${r.status}）`);
   }
   return r.json();
 }
