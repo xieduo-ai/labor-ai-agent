@@ -34,7 +34,7 @@ export function HomeCases({ cases }: { cases: JudgmentCase[] }) {
     <section className="bg-[#0b1728] pb-20 pt-4">
       <div className="mx-auto max-w-6xl px-4">
         <h2 className="text-center text-2xl font-bold text-white">典型劳动争议案例</h2>
-        <p className="mt-2 text-center text-sm text-white/50">
+        <p className="mt-2 text-center text-sm text-white/60">
           32 条真实裁判案例闭集展示（案号 / 法院 / 要旨可核验），不靠模型编造
         </p>
 
@@ -49,7 +49,7 @@ export function HomeCases({ cases }: { cases: JudgmentCase[] }) {
                   : "border border-white/15 bg-white/5 text-white/70 hover:border-white/30"
               }`}
             >
-              {c.name} <span className="opacity-60">{c.n}</span>
+              {c.name} <span>{c.n}</span>
             </button>
           ))}
         </div>
@@ -74,7 +74,7 @@ export function HomeCases({ cases }: { cases: JudgmentCase[] }) {
               <div className="mt-2 line-clamp-2 text-[13.5px] font-medium leading-snug text-white">
                 {c.title}
               </div>
-              <div className="mt-1 text-[11px] text-white/45">
+              <div className="mt-1 text-[11px] text-white/65">
                 {c.caseNo} · {c.court}
               </div>
               <div className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-white/65">
@@ -86,14 +86,14 @@ export function HomeCases({ cases }: { cases: JudgmentCase[] }) {
               <div className="mt-auto pt-2 text-[10.5px] leading-relaxed text-sky-200/70">
                 相似点：{c.similarity}
               </div>
-              <div className="mt-2 text-[10px] text-white/35">
+              <div className="mt-2 text-[10px] text-white/65">
                 来源：{c.source} · {KIND_LABEL[c.sourceKind]}
                 {c.note ? ` · ${c.note}` : ""}
               </div>
             </a>
           ))}
         </div>
-        <p className="mt-5 text-center text-[11px] text-white/35">
+        <p className="mt-5 text-center text-[11px] text-white/65">
           点击卡片可打开原始出处核验 · 更多案例在劳动者助手页右侧「相关资料 → 类案」中按问检索
         </p>
       </div>

@@ -5,7 +5,9 @@
   --foreground: #0f172a;
   --brand: #0f2744;
   --brand-light: #1e3a5f;
-  --worker: #ea580c;
+  /* 白字按钮底色：原 #ea580c 与白字对比度仅 3.55，压到 #c2410c 后达 5.2:1，
+     满足 WCAG AA（4.5:1）。视觉仍是同一支橙色，只是更沉。 */
+  --worker: #c2410c;
   --enterprise: #2563eb;
 }
 
@@ -167,6 +169,21 @@ body {
 .page-enter {
   position: relative;
   animation: page-enter 560ms cubic-bezier(.22, .61, .36, 1) both;
+}
+
+/* 首页数据卡渐入：纯 CSS 实现，替代原先的 framer-motion（省掉移动端约 230ms
+   主线程时间）。逐个延迟用内联 animation-delay 控制；减少动效偏好时直接关掉。 */
+@keyframes stat-in {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.stat-card {
+  animation: stat-in 500ms cubic-bezier(.22, .61, .36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat-card { animation: none; }
 }
 
 .page-enter-bar {

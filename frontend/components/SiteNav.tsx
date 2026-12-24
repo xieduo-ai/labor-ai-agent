@@ -34,7 +34,6 @@ export function SiteNav() {
       <Link
         href="/"
         title="返回首页"
-        aria-label="返回首页"
         className="flex shrink-0 items-center gap-2.5"
       >
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-white/10 text-sm">
@@ -67,7 +66,7 @@ export function SiteNav() {
         })}
       </nav>
 
-      <div className="hidden shrink-0 items-center gap-2 text-xs tracking-wide text-white/45 lg:flex">
+      <div className="hidden shrink-0 items-center gap-2 text-xs tracking-wide text-white/65 lg:flex">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-400/80" />
         14 部法规 · 678 条索引
       </div>

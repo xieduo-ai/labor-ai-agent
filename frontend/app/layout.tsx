@@ -23,7 +23,7 @@ export default function RootLayout({
           <SiteNav />
         </header>
         <main className="flex-1 flex flex-col">{children}</main>
-        <footer className="border-t border-white/10 bg-[#081020] py-6 text-center text-xs text-white/40">
+        <footer className="border-t border-white/10 bg-[#081020] py-6 text-center text-xs text-white/65">
           仅供学习研究，不构成法律意见 · 知识库覆盖 14 部劳动法规 / 678 条
         </footer>
         </Providers>

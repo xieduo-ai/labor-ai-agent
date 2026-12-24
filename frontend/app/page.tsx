@@ -123,7 +123,7 @@ export default function Home() {
                 <span className="mt-8 inline-flex w-fit rounded-full bg-white px-6 py-3 text-sm font-medium text-brand transition-transform group-hover:translate-x-1 md:text-base">
                   审合同 →
                 </span>
-                <div className="mt-6 hidden text-xs tracking-widest text-white/45 md:block">
+                <div className="mt-6 hidden text-xs tracking-widest text-white/65 md:block">
                   流式逐条审查 · closed-set 引用 · 报告可导出
                 </div>
               </div>
@@ -141,7 +141,7 @@ export default function Home() {
             </div>
           </div>
         </div>
-        <p className="mt-3 text-center text-xs text-white/40">
+        <p className="mt-3 text-center text-xs text-white/65">
           桌面端把鼠标移到任意一侧试试：另一侧会自动暗下去 · 移动端上下排列 · 剪影素材为本项目原创生成
         </p>
       </section>
@@ -168,7 +168,7 @@ export default function Home() {
           <h2 className="text-center text-2xl font-bold text-white">
             一份合同，两端都该放心
           </h2>
-          <p className="mt-2 text-center text-sm text-white/50">
+          <p className="mt-2 text-center text-sm text-white/60">
             我们把力气花在「可核验」上，而不是让 AI 说得更像专家
           </p>
           <div className="mt-10 grid gap-5 md:grid-cols-3">
@@ -194,7 +194,7 @@ export default function Home() {
             >
               上传一份合同试试 →
             </Link>
-            <p className="mt-4 text-xs text-white/35">
+            <p className="mt-4 text-xs text-white/65">
               仅供学习研究，不构成法律意见 · 知识库覆盖 14 部劳动法规 / 678 条
             </p>
           </div>

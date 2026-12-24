@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:e2e": "playwright test",
+    "lighthouse": "lighthouse"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.130",
@@ -19,7 +21,6 @@
     "ai": "^7.1.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "framer-motion": "^15.0.2",
     "lucide-react": "^1.89.0",
     "next": "16.4.5",
     "react": "19.3.0",
@@ -29,12 +30,14 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
+    "lighthouse": "^13.9.1",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
