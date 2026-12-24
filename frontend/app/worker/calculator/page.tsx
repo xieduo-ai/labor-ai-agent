@@ -57,6 +57,40 @@ const GROUPS: { group: string; items: Scn[] }[] = [
 const ALL: Scn[] = GROUPS.flatMap((g) => g.items);
 const byV = (v: Scenario) => ALL.find((s) => s.v === v)!;
 
+/**
+ * 把接口响应归一成页面能安全渲染的形状。
+ * 明细（breakdown）、备注、公式都是可选字段：旧版本后端或网关截断时可能没有，
+ * 直接 result.breakdown.map 会让整页崩到错误边界，所以缺失一律补默认值再降级展示。
+ */
+function normalizeResult(raw: Partial<CalcResult> | null | undefined): CalcResult {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
+  const str = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
+  const breakdown = Array.isArray(raw?.breakdown)
+    ? raw.breakdown
+        .filter((b) => b && typeof b === "object")
+        .map((b) => {
+          const row = b as { label?: unknown; value?: unknown; law?: unknown };
+          return {
+            label: str(row.label, "—"),
+            value: str(row.value, "—"),
+            law: str(row.law),
+          };
+        })
+    : [];
+  return {
+    n_months: num(raw?.n_months),
+    multiplier: num(raw?.multiplier),
+    extra_months: num(raw?.extra_months),
+    monthly_wage: num(raw?.monthly_wage),
+    amount: num(raw?.amount),
+    label: str(raw?.label, "计算结果"),
+    formula: str(raw?.formula),
+    note: str(raw?.note),
+    capped: Boolean(raw?.capped),
+    breakdown,
+  };
+}
+
 export default function Calculator() {
   const [salary, setSalary] = useState("");
   const [years, setYears] = useState("");
@@ -110,7 +144,8 @@ export default function Calculator() {
         }),
       });
       if (!r.ok) throw new Error((await r.json()).detail || "计算失败");
-      setResult(await r.json());
+      // 字段缺失在这里补齐，渲染层只处理归一后的结果
+      setResult(normalizeResult(await r.json()));
     } catch (e) {
       setError(errMessage(e));
     } finally {
@@ -284,30 +319,42 @@ export default function Calculator() {
 
       {/* 结果区：计算明细表 */}
       {result && (
-        <div className="mt-6 rounded-2xl bg-worker p-6 text-white">
+        <div className="mt-6 rounded-2xl bg-worker p-6 text-white" data-testid="calc-result">
           <div className="text-sm opacity-90">{result.label}</div>
           <div className="mt-2 text-4xl font-bold">
-            ¥ {result.amount.toLocaleString()}
+            {Number.isFinite(result.amount) ? `¥ ${result.amount.toLocaleString()}` : "—"}
           </div>
+          {!Number.isFinite(result.amount) && (
+            <div className="mt-2 text-xs text-white/85">
+              接口未返回金额，本次结果不完整，请稍后重试。
+            </div>
+          )}
           {result.capped && (
             <div className="mt-2 inline-block rounded bg-white/15 px-2 py-0.5 text-xs">
               已按社平三倍封顶 / 年限按 12 年计
             </div>
           )}
-          <div className="mt-4 overflow-hidden rounded-xl bg-white/10">
-            <table className="w-full text-left text-[12.5px]">
-              <tbody>
-                {result.breakdown.map((b, i) => (
-                  <tr key={i} className="border-b border-white/10 last:border-0">
-                    <td className="px-3 py-2 align-top text-white/85">{b.label}</td>
-                    <td className="px-3 py-2 text-right font-medium">{b.value}</td>
-                    <td className="px-3 py-2 text-right text-[11px] text-white/55">{b.law}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-4 text-xs leading-relaxed opacity-80">{result.note}</p>
+          {result.breakdown.length > 0 ? (
+            <div className="mt-4 overflow-hidden rounded-xl bg-white/10">
+              <table className="w-full text-left text-[12.5px]" data-testid="calc-breakdown">
+                <tbody>
+                  {result.breakdown.map((b, i) => (
+                    <tr key={i} className="border-b border-white/10 last:border-0">
+                      <td className="px-3 py-2 align-top text-white/85">{b.label}</td>
+                      <td className="px-3 py-2 text-right font-medium">{b.value}</td>
+                      <td className="px-3 py-2 text-right text-[11px] text-white/55">{b.law}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="mt-4 rounded-xl bg-white/10 px-3 py-2 text-[12px] leading-relaxed text-white/85">
+              接口未返回计算明细（breakdown）。金额仍为后端确定性引擎的结果，
+              明细可稍后重新计算查看。
+            </p>
+          )}
+          {result.note && <p className="mt-4 text-xs leading-relaxed opacity-80">{result.note}</p>}
         </div>
       )}
 

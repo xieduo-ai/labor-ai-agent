@@ -39,3 +39,28 @@ test("赔偿金计算器：调用确定性接口并展示金额", async ({ page 
   expect(requestBody).toContain("8000");
   expect(requestBody).toContain("3");
 });
+
+test("计算器对残缺响应降级展示：缺 breakdown / note 不白屏", async ({ page }) => {
+  await page.route("**/api/calc", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      // 故意只返回最小字段：没有 breakdown / note / formula（模拟旧后端或网关截断）
+      body: JSON.stringify({ scenario: "illegal", label: "违法解除赔偿金（2N）", amount: 48000 }),
+    });
+  });
+
+  await page.goto("/worker/calculator");
+  await page.getByPlaceholder("例如 8000").fill("8000");
+  await page.getByPlaceholder("例如 3.5").fill("3");
+  await page.getByRole("button", { name: "计算", exact: true }).click();
+
+  // 页面必须留在计算器上并展示金额，而不是崩到错误边界
+  await expect(page.getByRole("heading", { name: /赔偿金计算器/ })).toBeVisible();
+  const result = page.getByTestId("calc-result");
+  await expect(result).toBeVisible();
+  await expect(result).toContainText(/48,?000/);
+  // 明细表整块省略，并给一句可读的降级说明
+  await expect(page.getByTestId("calc-breakdown")).toHaveCount(0);
+  await expect(page.getByText(/接口未返回计算明细/)).toBeVisible();
+});
