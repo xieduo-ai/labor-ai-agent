@@ -15,6 +15,8 @@
     POST /api/agent/stream Agent 工具循环（SSE：工具调用过程 + 逐字回答）
     POST /api/agent/run    Agent 非流式版本（脚本调用用）
     POST /api/transcribe   语音录音转文字（服务端 ASR，返回 JSON）
+    POST /api/fuse/stream  多源事实融合（图片/视频帧 + 语音文本 + 陈述，SSE 流式）
+    POST /api/fuse/resolve 冲突确认后写回事实表（JSON）
     POST /api/cases/analyze 案件分析并落库（带 case_id 续办）
     GET  /api/cases        案件列表；/{case_id} 详情；/versions 版本
     GET  /api/cases/{case_id}/strategy 主张组合 + 风险评分 + 可主张区间（只读）
@@ -23,6 +25,7 @@
     POST /api/cases/{case_id}/documents 生成证据清单/仲裁申请书/被迫解除通知/催告函
 """
 import io
+import json
 import os
 from pathlib import Path
 
@@ -36,14 +39,16 @@ load_dotenv(Path(__file__).parent / ".env")
 # 提前导入会导致本地 .env 里的密钥读不到（线上由平台注入则不受影响）
 import config
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from api.agent import router as agent_router
 from api.cases import router as cases_router
+from api.fuse_stream import stream_fuse
 from api.review_stream import stream_review, stream_vision_review
+from src import fusion
 from src.compensation import calc_compensation
 from src.qa import answer
 from src.domain_guard import classify, out_of_domain_reply
@@ -328,6 +333,76 @@ async def transcribe(file: UploadFile = File(...)):
     except ValueError:
         raise HTTPException(status_code=502, detail="语音识别返回格式异常")
     return {"text": text}
+
+
+# 多源融合：一次最多 6 路材料（一段视频抽 3-5 帧，再加 1-2 张照片）
+MAX_FUSE_FILES = 6
+
+
+class FuseResolveRequest(BaseModel):
+    table: dict
+    decisions: dict[str, str] = {}
+
+
+def _json_list(raw: str, field: str) -> list[dict]:
+    try:
+        data = json.loads(raw or "[]")
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"{field} 不是合法 JSON")
+    if not isinstance(data, list):
+        raise HTTPException(status_code=400, detail=f"{field} 必须是数组")
+    return [d for d in data if isinstance(d, dict)]
+
+
+@app.post("/api/fuse/stream")
+async def fuse_stream(
+    files: list[UploadFile] = File(default=[]),
+    meta: str = Form("[]"),
+    transcripts: str = Form("[]"),
+    statement: str = Form(""),
+):
+    """多源事实融合：图片/视频帧 + 语音转写文本 + 手工陈述 → 一张事实表。
+
+    语音不在这里转写，前端先调 /api/transcribe 再以 transcripts 传入，
+    保证 ASR 只有一份实现。逐路进度、冲突与降级都通过 SSE 事件下发。
+    """
+    if len(files) > MAX_FUSE_FILES:
+        raise HTTPException(
+            status_code=413, detail=f"一次最多 {MAX_FUSE_FILES} 路图片/帧，请合并后再传"
+        )
+
+    payload: list[tuple[str, bytes]] = []
+    for f in files:
+        raw = await f.read()
+        if not raw:
+            continue
+        if len(raw) > MAX_UPLOAD:
+            raise HTTPException(
+                status_code=413, detail=f"{f.filename or '图片'} 超过 10MB，请压缩后再上传"
+            )
+        payload.append((f.filename or "material.jpg", raw))
+
+    return StreamingResponse(
+        stream_fuse(
+            payload,
+            _json_list(meta, "meta"),
+            _json_list(transcripts, "transcripts"),
+            statement,
+        ),
+        media_type="text/event-stream",
+    )
+
+
+@app.post("/api/fuse/resolve")
+def fuse_resolve(req: FuseResolveRequest):
+    """用户在冲突卡片上点选后写回事实表。
+
+    只接受该槽位真实存在的来源 id，写回规则在 src/fusion.resolve_facts，
+    与前端无关，便于离线测试。
+    """
+    if not isinstance(req.table.get("slots"), list):
+        raise HTTPException(status_code=400, detail="事实表结构不正确")
+    return fusion.resolve_facts(req.table, req.decisions)
 
 
 if __name__ == "__main__":
