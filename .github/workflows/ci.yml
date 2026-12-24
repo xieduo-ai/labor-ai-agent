@@ -1,0 +1,100 @@
+name: CI
+
+# 提交到 main 或对 main 提 PR 时跑一遍：前端类型/规范/构建 + 后端可编译 + 离线用例。
+# 目标是把「改坏了才发现」提前到合并前，且全程不需要任何 API Key 与外网模型服务。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 同一分支的新提交取消上一次未跑完的任务，避免排队堆积
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: 前端（类型 / 规范 / 构建）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Next 16 要求 Node >= 20.9，这里固定 22 与本地开发一致
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查
+        run: npx tsc --noEmit
+
+      - name: 代码规范
+        run: npx eslint .
+
+      - name: 构建
+        # 同源部署：显式给空串，静态产物里的请求地址走相对路径，不指向 localhost
+        env:
+          NEXT_PUBLIC_API_BASE: ""
+        run: npm run build
+
+  backend:
+    name: 后端（可编译 / 离线用例）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # 与 runtime.txt 保持一致
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 语法编译检查
+        run: python -m compileall -q api src config.py main.py serve_all.py eval
+
+      - name: 离线用例（不调模型、不联网）
+        # 这些用例全部走确定性代码路径：法条闭集、金额引擎、解除路由、事实融合、
+        # 案件档案与文书生成、API 契约。故意把密钥清空，确保它们真的不依赖模型；
+        # 任何一条偷偷联网都会在这里失败，而不是等到线上才暴露。
+        env:
+          LLM_API_KEY: ""
+          EMBED_API_KEY: ""
+        run: |
+          python eval/test_api_contracts.py
+          python eval/test_compensation_scenarios.py
+          python eval/test_termination_routing.py
+          python eval/test_fusion.py
+          python eval/test_case_core.py
+          python eval/test_case_store.py
+          python eval/test_case_analysis.py
+          python eval/test_case_tools.py
+          python eval/test_cases_api.py
+          python eval/test_documents.py
+          python eval/test_documents_export.py
+          python eval/test_legal_rank.py
+          python eval/test_retrieval_fallback.py
+          python eval/test_source_priority.py
+          python eval/test_strategy.py
+          python eval/test_seed_demo.py
+
+      # 以下用例依赖真实模型或外网，CI 里跳过（需要 Key，且结果不适合做合并门禁）：
+      #   eval/agent_loop_eval.py      多轮 Agent 工具循环，需 LLM_API_KEY
+      #   eval/test_probation_rules.py 含 test_e2e，需 LLM_API_KEY
+      #   eval/run_eval.py             检索与问答评测，需 EMBED_API_KEY + LLM_API_KEY
+      #   eval/run_red_team.py         红队集跑真实链路，需 LLM_API_KEY
+      #   eval/judicial_eval.py       类案评测，需 EMBED_API_KEY
+      #   eval/multi_intent_eval.py   多意图评测，需 LLM_API_KEY
+      # E2E（frontend/e2e）也未放进 CI：playwright.config.ts 复用本机 Chrome
+      # （channel: "chrome"），CI 镜像里没有，本地 npm run test:e2e 覆盖。
