@@ -344,6 +344,125 @@ function parseSSEFrame(frame: string): ({ event: string } & Record<string, unkno
   }
 }
 
+// ---------- 多源事实融合（/api/fuse/*） ----------
+
+/** 一条候选事实的来源标注：哪一路、第几秒、原话、置信度 */
+export interface FuseCandidate {
+  source_id: string;
+  source_label: string;
+  kind: "image" | "frame" | "audio" | "text" | string;
+  kind_label: string;
+  timepoint: number | null;
+  quote: string;
+  value: string | number;
+  display: string;
+  confidence: number;
+}
+
+export interface FuseSlot {
+  key: string;
+  label: string;
+  /** single=单来源；agreed=多来源一致；conflict=待确认；resolved=已确认；missing=未提及 */
+  status: "single" | "agreed" | "conflict" | "resolved" | "missing";
+  value: string | number | null;
+  display: string | null;
+  chosen_source?: string;
+  candidates: FuseCandidate[];
+  groups?: number;
+  rejected?: Array<{ source_id: string; display: string; quote: string }>;
+}
+
+export interface FuseConflict {
+  slot: string;
+  label: string;
+  candidates: FuseCandidate[];
+  values: string[];
+}
+
+export interface FuseSourceInfo {
+  id: string;
+  kind: string;
+  kind_label: string;
+  label: string;
+  timepoint: number | null;
+  chars: number;
+  ok: boolean;
+  dropped: boolean;
+}
+
+export interface FuseTable {
+  sources: FuseSourceInfo[];
+  slots: FuseSlot[];
+  conflicts: FuseConflict[];
+  summary: {
+    sources: number;
+    dropped: number;
+    slots: number;
+    agreed: number;
+    conflicts: number;
+    missing: number;
+    resolved?: number;
+  };
+  open_conflicts?: number;
+}
+
+export type FuseStreamEvent =
+  | { event: "start"; total: number; files: number; transcripts: number }
+  | {
+      event: "source_start";
+      index: number;
+      total: number;
+      kind: string;
+      label: string;
+      timepoint: number | null;
+    }
+  | { event: "source_retry"; index: number; label: string; attempt: number; reason: string }
+  | { event: "source_done"; index: number; label: string; chars: number; slots: string[]; ms: number }
+  | { event: "source_error"; index: number; label: string; message: string; degraded: boolean }
+  | { event: "dedupe"; kept: number; dropped: Array<{ label: string; same_as: string | null }> }
+  | { event: "facts"; table: FuseTable }
+  | ({ event: "conflict" } & FuseConflict)
+  | { event: "done"; summary: FuseTable["summary"]; degraded: boolean; ms: number }
+  | { event: "error"; message: string };
+
+/**
+ * 多源事实融合：图片/视频帧 + 语音转写文本 + 陈述一次性提交。
+ * 逐路进度、冲突、降级都通过 SSE 事件下发（后端 api/fuse_stream.py）。
+ */
+export async function streamFuse(
+  form: FormData,
+  onEvent: (ev: FuseStreamEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  await sseRequest(
+    `${API_BASE}/api/fuse/stream`,
+    { method: "POST", signal, body: form },
+    (ev) => onEvent(ev as unknown as FuseStreamEvent)
+  );
+}
+
+/** 用户在冲突卡片上点选后写回事实表（后端只接受该槽位真实存在的来源 id） */
+export async function resolveFuse(
+  table: FuseTable,
+  decisions: Record<string, string>
+): Promise<{ table: FuseTable; applied: string[]; rejected: Array<{ slot: string; reason: string }> }> {
+  const r = await fetch(`${API_BASE}/api/fuse/resolve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ table, decisions }),
+  });
+  if (!r.ok) {
+    let detail = "";
+    try {
+      detail = (await r.json()).detail || "";
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    throw new Error(detail || `确认失败（HTTP ${r.status}）`);
+  }
+  return r.json();
+}
+
 // ---------- 工具 ----------
 
 export function errMessage(e: unknown): string {
