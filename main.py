@@ -48,7 +48,9 @@ from api.agent import router as agent_router
 from api.cases import router as cases_router
 from api.fuse_stream import stream_fuse
 from api.review_stream import stream_review, stream_vision_review
+from api.search_viz import router as search_viz_router
 from src import fusion
+from src.case_index import search_cases
 from src.compensation import calc_compensation
 from src.qa import answer
 from src.domain_guard import classify, out_of_domain_reply
@@ -56,6 +58,7 @@ from src.domain_guard import classify, out_of_domain_reply
 app = FastAPI(title="用工合规 AI Agent API", version="2.3.0")
 app.include_router(agent_router)
 app.include_router(cases_router)
+app.include_router(search_viz_router)
 
 # 前端与后端分属两个域名（如 Railway 上两个服务），比赛期间先放开，上线后收紧到具体域名
 app.add_middleware(
@@ -87,6 +90,8 @@ class QAResponse(BaseModel):
     in_domain: bool = True
     topic: str = ""
     notice: str = ""
+    # 类案（独立索引检索，见 src/case_index.py）：标题/要旨/来源等级/可回溯 URL
+    cases: list[dict] = []
 
 
 class ReviewTextRequest(BaseModel):
@@ -179,11 +184,17 @@ def qa(req: QARequest):
             notice=verdict.notice,
         )
     result = answer(req.question, history=req.history)
+    try:
+        cases = search_cases(req.question, top_k=2)
+    except Exception as e:  # noqa: BLE001  类案失败不影响法条问答
+        print(f"[qa] 类案检索失败：{e}")
+        cases = []
     return QAResponse(
         answer=result["answer"],
         sources=[QASource(**{k: h.get(k, "") for k in ("law_name", "article_no", "text", "match_reason")})
                  for h in result["sources"]],
         in_domain=True,
+        cases=cases,
     )
 
 

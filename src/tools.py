@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from src import case_store
 from src.case_analysis import analyze_case as _analyze_case
+from src.case_index import search_cases
 from src.compensation import SCENARIOS, calc_compensation as _calc
 from src.documents import attach, build_document
 from src.judicial_rules import match_scenarios
@@ -51,6 +52,10 @@ def search_law(query: str, top_k: int = 5) -> dict:
     返回里带 intents：让模型知道用户问了几个争议点，回答时逐点覆盖，
     避免只答其中一半。命中新规场景时额外返回 new_rules，
     让模型知道本次适用了 2025-09-01 施行的司法解释（二）。
+
+    另外带 cases（最多 2 条类案）：类案是「同类事实怎么处理」的参照，
+    来源等级与 URL 一并给出，方便回答里点名出处；没有相近案例时为空列表，
+    不允许模型自己编一个案例出来。
     """
     hits, plan = search_multi(query, top_k=top_k)
     new_rules = [
@@ -61,6 +66,11 @@ def search_law(query: str, top_k: int = 5) -> dict:
         }
         for s in match_scenarios(query)
     ]
+    try:
+        similar = search_cases(query, top_k=2)
+    except Exception as e:  # noqa: BLE001  类案失败不影响法条工具
+        print(f"[search_law] 类案检索失败：{e}")
+        similar = []
     return {
         "count": len(hits),
         "intents": plan.intents,
@@ -76,6 +86,17 @@ def search_law(query: str, top_k: int = 5) -> dict:
                 "text": (h.get("text", "") or "")[:400],
             }
             for h in hits
+        ],
+        "cases": [
+            {
+                "title": c["title"],
+                "case_no": c["case_no"],
+                "source_level": c["source_level"],
+                "publisher": c["publisher"],
+                "gist": (c["gist"] or "")[:300],
+                "source_url": c["source_url"],
+            }
+            for c in similar
         ],
     }
 

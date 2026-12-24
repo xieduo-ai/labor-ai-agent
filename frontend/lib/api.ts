@@ -23,6 +23,8 @@ export interface QAResponse {
   in_domain?: boolean;
   topic?: string;
   notice?: string;
+  /** 类案命中（独立索引，见 src/case_index.py） */
+  cases?: SearchVizCase[];
 }
 
 export interface LegalBasis {
@@ -459,6 +461,95 @@ export async function resolveFuse(
       /* 非 JSON 错误体 */
     }
     throw new Error(detail || `确认失败（HTTP ${r.status}）`);
+  }
+  return r.json();
+}
+
+// ---------- 检索可视化（/api/search/viz，只读外露） ----------
+
+export interface SearchVizHit {
+  rank: number;
+  law_name: string;
+  article_no: string;
+  text: string;
+  /** 重排模型给出的相关度得分（新规注入条目为 0.5 倍 top score） */
+  score: number | null;
+  /** 关联条文 / 新规适用等来源标记 */
+  via: string;
+  match_reason: string;
+  /** 混合 RRF 召回名次；null 表示该条不是召回阶段进池的（关联条文补充） */
+  fused_rank: number | null;
+  /** BM25 单路名次；null 表示只有向量一路召回它 */
+  bm25_rank: number | null;
+  vector_only: boolean;
+  /** 命中的问题词在 text 中的位置区间，前端渲染高亮 */
+  spans: Array<[number, number]>;
+}
+
+export interface SearchViz {
+  question: string;
+  terms: string[];
+  query: {
+    original: string;
+    /** 口语词典扩展后真正送进检索的 query */
+    expanded: string;
+    /** 送进交叉重排的视角（原问题 + 高精度扩展） */
+    rerank_view: string;
+    /** 模型改写分支（仅当口语词典没覆盖时才生成） */
+    rewrites: string[];
+    covered_by_dict: boolean;
+    intents: string[];
+    multi: boolean;
+    sub_queries: string[];
+  };
+  hits: SearchVizHit[];
+  hit_count: number;
+  /** 类案命中：独立索引检索，按来源等级加权排序 */
+  cases: SearchVizCase[];
+  case_count: number;
+}
+
+/** 一条类案：全部字段原文照录自公开发布页，source_url 可逐条回溯核验 */
+export interface SearchVizCase {
+  id: string;
+  title: string;
+  case_name: string;
+  /** 案号，只从原文裁判结果里抠；公开发布页没写就为空串 */
+  case_no: string;
+  /** 指导性案例编号，如「指导性案例237号」 */
+  case_id_label: string;
+  /** 裁判要旨（指导案例取裁判要点，典型案例取典型意义） */
+  gist: string;
+  gist_section: string;
+  result: string;
+  year: number | null;
+  source_level: "指导案例" | "典型案例" | "地方口径" | string;
+  publisher: string;
+  batch: string;
+  source_url: string;
+  /** 交叉重排相关度（0~1） */
+  score: number;
+  /** 与问题重合的关键词，前端高亮用 */
+  matched: string[];
+  /** true 表示重排不可用、仅关键词召回，分数不可跨次比较 */
+  degraded: boolean;
+}
+
+/** 检索过程剖析：改写前后 query、命中层、重排得分、高亮位置 */
+export async function fetchSearchViz(question: string, topK = 6): Promise<SearchViz> {
+  const r = await fetch(`${API_BASE}/api/search/viz`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, top_k: topK }),
+  });
+  if (!r.ok) {
+    let detail = "";
+    try {
+      detail = (await r.json()).detail || "";
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    throw new Error(detail || `检索失败（HTTP ${r.status}）`);
   }
   return r.json();
 }
