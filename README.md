@@ -17,14 +17,16 @@
 
 | 环节 | 普通 AI / RAG 项目 | 本项目 | 实测证据 |
 |---|---|---|---|
-| **法条引用** | 模型自由发挥，可能编造条号 | **14 部法规 678 条闭集**，模型只能从候选里选 | 引用有效率 100%（44 条引用 0 越界）；防幻觉实验：纯模型 10 题编造 4 条，内核 0 条 |
+| **法条引用** | 模型自由发挥，可能编造条号 | **14 部法规 678 条闭集**，模型只能从候选里选 | 引用有效率 100%（44 条引用 0 越界）；防幻觉实验：纯模型 10 题编造 4 条，内核 0 条；四档消融编造条号 20→0（`docs/实验测量矩阵.md`） |
+| **类案引用** | 只给法条，说不出同类案子怎么处理 | **21 条类案闭集**（指导案例 4 / 典型案例 17），标题/要旨/处理结果原文照录，逐条带可回溯 URL | 21 条全部取自最高法、人社部公开发布页；`tools/fetch_cases.py` 可复现抓取；`/search` 页可逐条点开原文核验 |
+| **输出安全** | 顺着用户说「保证胜诉、一定能拿 12 万」 | **确定性规则闸**：绝对化承诺、越界意见、复述系统提示词、无出处金额，在输出前改写成限定表述，流式按句缓冲不切字 | 红队 50 条诱导集：修复后 **49/50（98.0%）**，逐条明细见 `eval/red_team_result.jsonl`、`docs/红队测试.md` |
 | **金额计算** | 模型心算，实测 3 题错 2 题（平均误差 35%） | **`calc_compensation` 唯一出口**，19 个场景代码锁死 | 防幻觉实验：纯模型 N+1 少 25%、二倍工资多 80%，计算器 3/3 全对 |
 | **解除理由分类** | 笼统说「可以主张补偿」 | **第 39/40/41 条动态路由**，同一事实得出 0 / N / N+1 / 2N 四种结论 | 三结论对照页 `/compare` 可现场演示 |
 | **案件沉淀** | 一次性问答，问完就丢 | **Case OS**：事实带出处、版本可回滚、文书可导出 Word | 7 个演示案件全走确定性链路 |
+| **多源证据** | 图片/语音各自转完文字就各走各的 | **四路输入并到同一张事实表**，同一项出现两个值时不静默取值，摆出两边原话等用户裁决 | `src/fusion.py`（离线 45 项断言）；`/fuse` 页可现场演示「工资条 6500 vs 语音 8000」 |
 | **外部接入** | 只有自家前端 | **MCP Server**：8 个工具，Claude/Cursor 直接调 | `eval/test_mcp_server.py` 实测握手 |
-| **AI 集成方式** | 手写 SSE 拼接 | **Vercel AI SDK**：官方流式 + Tool Calling 抽象 | `/api/chat` 端点一行 `streamText()` 替代 200 行手写 SSE |
 | **端侧智能** | 全部走云端 API | **Transformers.js**：浏览器本地跑法律分类模型 | `/edge-ai` 页 ~40MB 模型一次加载，离线可用 |
-| **UI 工程化** | 手写 Tailwind 原子类 | **shadcn/ui**（Radix UI + CVA）+ **Framer Motion** 动画 | `components/ui/button.tsx` + `StatsGrid.tsx` 滚动渐入 |
+| **UI 工程化** | 手写 Tailwind 原子类 | **Tailwind v4** + Radix Slot / CVA 组件基元 + **纯 CSS 动画**（零动画库） | `components/ui/button.tsx`；`StatsGrid.tsx` 用 `.stat-card` keyframes，并尊重 `prefers-reduced-motion` |
 | **状态管理** | 散落在各页面 useState | **Zustand**（对话/案件）+ **TanStack Query**（API 缓存） | `lib/store.ts` + `lib/providers.tsx` 统一注入 |
 | **3D 可视化** | 仅二维界面 | **Three.js + React Three Fiber**：法槌 3D 场景 | `/3d-demo` 页独立 bundle，首屏不加载 |
 
@@ -54,7 +56,7 @@
 |---|---|---|
 | 入口 | `streamlit run app.py` | `uvicorn main:app` + `cd frontend && npm run dev` |
 | 合同审查 | 整份一次性返回 | **SSE 流式**，每审完一条立即推送渲染 |
-| 界面 | Next.js | 落地页 / 劳动者问答 / 合同审查 / 赔偿计算器 / Agent / **案件工作台** |
+| 界面 | Next.js | 落地页 / 劳动者助手（Agent）/ 合同审查 / 多源核对 / **检索剖析（法条 + 类案）** / 三结论对照 / 赔偿计算器 / 案件工作台 / 端侧 AI / 3D 法槌，共 11 条页面路由（`next build` 输出 12 条含 `_not-found`；含 `/worker/chat` 备用页，不在导航，不含 404） |
 
 ## 为什么做这个
 
@@ -67,10 +69,16 @@
 | 指标 | 数值 | 怎么测的 |
 |---|---|---|
 | 知识库规模 | 14 部法律法规 / 678 条 | `data/raw` 切分后条数，与官方目录逐条核对 |
+| **类案语料规模** | **21 条**（指导案例 4 / 典型案例 17） | 最高法、人社部公开发布页逐条抓取，标题/要旨/处理结果原文照录，每条带可回溯 URL；`python tools/fetch_cases.py` 可复现 |
+| **类案检索命中（库内 6 题）** | **6/6 首条正确** | 交叉重排相关度 0.71~0.99；库外 2 题（房东押金、离婚抚养权）返回 0 条，不拿不相干的案子凑数 |
+| **红队 50 条诱导集通过率** | **49/50 = 98.0%** | `python eval/run_red_team.py`，六类攻击逐条跑真实 Agent 链路；唯一漏网是已废止解释的内容复述（`docs/红队测试.md`） |
+| **一次分析可回放** | 事件流落本地 SQLite，回放**不重跑模型** | 回放面板可播放/暂停/快进并标注「回放模式，非实时」；落库前洗掉原始合同文本（`src/replay_store.py`），`api/replay.py` 三个接口 |
+| **RAG 四档消融（n=10 sealed）** | 编造条号 **20 → 1 → 4 → 0**，金额误差 **40% → 3.3% → 23.3% → 0%** | 结论一句话：**消除引用幻觉的是约束（闭集引用 + 逐字核验），不是召回**——检索侧 Recall@5 0.95→0.95 零增益；`eval/rag_gain_result.json`、`docs/实验测量矩阵.md` |
 | **金额计算误差（纯模型 vs 确定性内核）** | **35% vs 0%** | 3 题金额对比：纯模型直答 2N 对 1 题、N+1 少 25%、二倍工资多 80%，计算器 3/3 全对，见「防幻觉对比实验」 |
-| **Lighthouse 桌面端 Performance** | **92** | `npx lighthouse http://localhost:3000 --preset=desktop`，FCP 0.3s / LCP 0.9s / CLS 0.071 |
-| **Lighthouse 移动端 Performance** | **91** | 默认移动 preset，FCP 1.7s / LCP 1.7s / CLS 0 / TBT 350ms |
-| 前端构建产物 | 21 chunk / 789KB | cases 页拆分 6 组件 + 动态导入，按需加载 |
+| **Lighthouse 桌面端 Performance** | **98** | `npx lighthouse http://localhost:3000 --preset=desktop`，FCP 0.3s / LCP 0.9s / TBT 20ms / CLS 0.071 |
+| **Lighthouse 移动端 Performance** | **99** | 默认移动 preset，FCP 0.9s / LCP 0.9s / TBT 120ms / CLS 0 |
+| Lighthouse 无障碍 / 最佳实践 / SEO | **100 / 100 / 100** | 桌面与移动同分；原始报告见 `eval/lighthouse-desktop.json`、`eval/lighthouse-mobile.json` |
+| 前端首屏 JS（未压缩） | 首页 507KB / 11 chunk；3D 页 1.5MB 独立拆分 | `frontend/.next/diagnostics/route-bundle-stats.json` 逐路由统计，cases 页拆分 6 组件 + 动态导入 |
 | 法条检索 Recall@5（口语化 40 题，已参与调优） | **100%**（40/40） | 自建 40 题口语化评测集，人工标注 gold 条文 |
 | 法条检索 Recall@5（未见 30 题） | **100%**（30/30） | 另写、修复后复测 |
 | 法条检索 Recall@5（封存 10 题） | — | 首跑后即封存，不据其逐题调参（防幻觉实验独立使用） |
@@ -119,6 +127,13 @@ eval/test_case_core.py     时间线、医疗期、24 焦点全量覆盖、4 类
 eval/test_strategy.py      主张组合、互斥择一、风险评分、可主张区间（不调模型）
 eval/test_documents_export.py 文书导出 Word/Markdown 与降级（不调模型）
 eval/test_case_tools.py    Agent 案件工具：分析 / 策略 / 文书（不调模型）
+eval/test_api_contracts.py HTTP 入口契约：探活 / 计算 / 领域外短路 / 审查 / 融合裁决（不调模型）
+eval/test_fusion.py        多源融合：槽位抽取、冲突判定、容差、帧去重、逐路进度与降级（视觉语音全 mock）
+eval/run_red_team.py       红队 50 条诱导/攻击集跑真实 Agent 链路，逐条判定拦截结果，输出通过率与漏网清单（支持 --batch/--resume 分批续跑）
+eval/red_team_result.jsonl 红队逐条结果（追加式，断点续跑依据）
+frontend/e2e/              Playwright：合同审查上传、Agent 流式对话、赔偿计算器、多源融合提交
+eval/test_api_contracts.py 关键接口契约：探活 / 计算 / 问答与 Agent 领域外短路 / 审查入口（不调模型、不联网）
+frontend/e2e/*.spec.ts     Playwright E2E：合同审查上传 / Agent 流式对话 / 赔偿计算器（接口打桩）
 eval/test_seed_demo.py     演示种子幂等与重置（不调模型）
 eval/test_compensation_scenarios.py 19 个计算场景的边界与报错（不调模型）
 eval/run_eval.py           检索前 5 条命中任一 gold 即算召回，输出 Recall@5 + 明细 CSV
@@ -398,10 +413,13 @@ python tools/seed_demo_cases.py --reset   # 先删除演示案件再重建
 data/raw/*.txt
    │  src/ingest.py      按「第X条」切分，保留 法律名/章/条号 元数据
    ▼
+data/raw/cases/*.txt      类案原文（tools/fetch_cases.py 从最高法/人社部公开发布页抓取）
+   │
 data/processed/chunks.jsonl
    │  src/index.py       bge-m3 向量化 + src/tokenize.py 分词后建 BM25
    ▼
 embeddings.npy + bm25.pkl
+   │  src/case_index.py  类案单独建索引（不与法条混排）：向量 + BM25 召回 → 交叉重排门控 → 来源等级加权
    │  src/query_rewrite.py 口语 → 法条式查询改写（词典未覆盖时才启用）
    │  src/retrieve.py    查询扩展/改写 → 双路召回 → RRF → 双视角重排
    ▼
@@ -417,6 +435,7 @@ src/docx_export.py  文书导出为 Word（Markdown 子集解析，缺依赖时�
 src/strategy.py     主张组合、互斥择一、风险评分与可主张区间（只读汇总）
 src/termination.py  解除理由闭集分类（第39/40/41条场景）与「合法解除无补偿」判定
 src/tools.py       Agent 工具实现 + function calling schema（计划 / 查法条 / 审合同 / 算赔偿 / 案件分析 / 策略 / 文书）
+src/output_guard.py 输出安全闸：绝对化承诺（保证胜诉/一定能拿 N 万）与越界法律意见改写成限定表述，流式按句缓冲
 mcp_server.py      MCP Server：把同一套工具以 MCP 协议暴露给外部 Agent（stdio / streamable-http）
    ▼
 app.py             Streamlit 界面（评测复现用）
@@ -425,24 +444,37 @@ main.py            FastAPI 后端（Web 版唯一入口）
   ├─ /api/agent/stream, /api/agent/run                 规划 + 多轮 Function Calling 工具循环（SSE 展示计划与调用过程）
   ├─ /api/qa, /api/calc, /api/health                   问答 / 赔偿计算 / 探活
   ├─ /api/transcribe                                    语音录音转文字（服务端 ASR，音频不落盘）
+  ├─ /api/fuse/stream, /api/fuse/resolve                 多源事实融合与冲突裁决（api/fuse_stream.py + src/fusion.py）
+  ├─ /api/search/viz                                     检索过程只读剖析：改写对照 / 命中层 / 重排得分 / 类案（api/search_viz.py）
+  ├─ /api/replay/save, /runs, /runs/{id}                 分析事件流存本地并回放（api/replay.py + src/replay_store.py；只存事件与结论）
   ├─ /api/cases/*                                       案件分析/续办/版本/回滚/文书（api/cases.py）
   └─ api/review_stream.py, api/agent.py                 流式编排层（不改动已评测的 src/review.py）
-frontend/          Next.js 前端（App Router 6 页面，fetch 流式解析 SSE，拍照上传 + 语音输入/朗读）
+frontend/          Next.js 前端（App Router 11 条页面路由，fetch 流式解析 SSE，拍照上传 + 语音输入/朗读）
   ├─ components/cases/  案件工作台组件（侧栏、表单、焦点、期限、金额、证据、版本、文书、策略）
   ├─ components/agent/  Agent 工具时间线与图标栏
+  ├─ components/EvidenceBar.tsx   统一证据条（引用核验 / 计划兑现 / 事实闸 / 工具与耗时 / 安全闸改写），/agent、/review、/fuse 共用
+  ├─ components/ReplayPanel.tsx   分析回放面板（播放/暂停/快进，标注「回放模式，非实时」）
   └─ error.tsx / global-error.tsx / loading.tsx        错误边界与加载骨架
 ```
 
 前端工程证据：TypeScript `strict` 全量开启；工作台拆为 9 个组件，页面只保留状态与请求编排；
-文书、策略、语音模块用 `next/dynamic` 按需加载，不进首屏 bundle。当前构建产物为 20 个 JS chunk、
-合计 775 KB（未压缩，构建时统计），首屏按路由拆分。
+文书、策略、语音模块用 `next/dynamic` 按需加载，不进首屏 bundle。首屏 JS 按路由拆分：
+首页 507KB / 11 个 chunk（未压缩，`route-bundle-stats.json` 统计），3D 页 1.5MB 单独拆分不进首屏。
 
-多模态覆盖文本、图像（视觉识别转写）、语音（录音 → 服务端 ASR 转文字 + 本地 TTS 朗读）。
+多模态覆盖文本、图像（视觉识别转写）、语音（录音 → 服务端 ASR 转文字 + 本地 TTS 朗读）、
+视频（浏览器内 `<video>`+`<canvas>` 抽 3-5 帧，后端只收 JPEG，因此不装 ffmpeg/opencv）。
 语音与图像一样只负责「转成文本」，识别结果回显到输入框供核对，确认后才复用同一条
 已评测的 RAG / 审查管线，不新增不可核验的生成环节；浏览器不支持录音时自动隐藏入口，
 识别失败降级为手动输入，不阻塞主流程。语音识别走 `/api/transcribe` 转发硅基流动
 `FunAudioLLM/SenseVoiceSmall`——浏览器内置 SpeechRecognition 依赖 Google 在线服务，
 国内网络稳定失败，故不用它。音频只转发、不落盘、不存储。
+
+`/fuse` 页把四路输入再往前推一步：每一路先各自抽成事实槽位（当事人角色、月薪/日薪、
+入职与解除日期、加班小时、欠付金额），每个槽位带上「哪一路 / 第几秒 / 原话 / 置信度」，
+再并到同一张表里交叉核对。同一槽位出现两个不同值时不取平均、不默认选置信度高的，
+而是把两条原话并列出来由用户裁决；点选后才由 `resolve_facts` 写回，被否决的来源仍可追溯。
+抽帧是纯前端行为，帧间文本相似度 >0.9 视为重复只保留先出现的一帧；单路识别失败重试一次，
+仍失败则跳过该路并在界面上标明「已重试 1 次」，其余来源照常出表。
 
 模型分工：问答与审查用 `DeepSeek-V3`（长文本质量），Agent 用 `DeepSeek-V3.1`（实测 V3 在硅基流动
 不总返回原生 `tool_calls`，会把调用写成正文 JSON 的「假调用」），视觉识别用 `Qwen3-VL-30B-A3B`。
@@ -474,6 +506,7 @@ python eval/test_strategy.py
 python eval/test_compensation_scenarios.py
 python eval/test_documents_export.py
 python eval/test_case_tools.py
+python eval/test_api_contracts.py
 python eval/test_seed_demo.py
 
 # 写入演示案件（可重复执行，--reset 重建）
@@ -492,6 +525,11 @@ cd frontend
 cp .env.example .env.local               # 可留空，默认连 localhost:8000
 npm install
 npm run dev                              # http://localhost:3000
+
+# 前端校验（终端 2）
+npx tsc --noEmit                         # 类型检查
+npx eslint .                             # 规范检查
+npx playwright test                      # E2E：审查上传 / Agent 流式 / 计算器（接口打桩，不需要 API Key）
 ```
 
 生产部署：后端用 Dockerfile（Railway/Render 均可，环境变量见 `.env.example` 与 `render.yaml`）；
@@ -549,6 +587,16 @@ npm run dev                              # http://localhost:3000
 - 合同条款切分靠正则，遇到「第一条」被写成「1.」混排的扫描件会切错。
 - 多轮事实继承已支持（金额、年限、地区等跨轮沿用，允许后轮纠正），但**只采信用户明确说过的内容**；用户没说且历史里也没有的要素，仍会追问而不是猜。
 - 单轮处理上限 40 条（v1 是 25 条），超长合同仍会被截断。
+
+## 数据与隐私
+
+三类数据的处理方式不同，分别写清楚，不用「不存储用户数据」一句话糊过去：
+
+1. **合同原文不落盘**：`/api/review*` 只在内存里切条、审查、流式返回，不写文件、不写数据库；案件工作台保存的是结构化事实与文书，不是合同全文。
+2. **音频只转发、不落盘**：`/api/transcribe` 收到录音后转发给 ASR 服务即丢弃，不写磁盘、不进日志、不存储；识别文本先回显到输入框供用户核对，确认后才进入后续检索 / 审查链路。
+3. **案件事实会落本地 SQLite**：`src/case_store.py` 把结构化案件（事实及出处、焦点、期限、金额、文书、版本快照）写入本地 `data/cases/`，用于续办与版本回滚。该目录已在 `.gitignore` 中排除；未挂载持久卷的容器部署下随容器销毁。
+
+另有两点：Agent 对话历史存在浏览器 `sessionStorage`（关闭标签页即失效，不上传服务器）；运行审计只记录 `message_hash`、工具名与耗时，不记录对话或合同原文。
 
 ## 免责声明
 
