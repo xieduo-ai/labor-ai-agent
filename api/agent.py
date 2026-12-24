@@ -20,8 +20,11 @@ SSE 事件（前端据此逐条渲染）：
   token  -> {"text": "..."}     最终回答逐字流
   done   -> {"tools_used": [...], "rounds": N, "citation_audit": {...},
              "plan_audit": {...}, "fact_audit": {...}, "fact_blocks": N,
-             "repaired": bool, "repair_reasons": [...]}
+             "repaired": bool, "repair_reasons": [...],
+             "guard_audit": {"hits": N, "rules": {...}, "details": [...]}}
             citation_audit 把回答里每个条号与本次检索命中做比对，未命中的公开列出
+            guard_audit 是输出安全闸（src/output_guard.py）的命中记录：绝对化承诺
+            与越界法律意见在推给用户之前已被改写成限定表述，改了几处一并给出
   error  -> {"message": "..."}
 
 领域外的请求在 domain 事件之后直接短路：不进工具循环、不检索法条、
@@ -46,6 +49,8 @@ from src.fact_slots import (
     validate_calc_args,
 )
 from src.llm import _llm
+from src.output_guard import SentenceGuard, amounts_in
+from src.output_guard import audit as guard_audit_summary
 from src.tools import TOOL_LABELS, TOOL_SCHEMAS, call_tool
 from src.domain_guard import classify, out_of_domain_reply
 
@@ -247,7 +252,9 @@ def _summarize_result(tool: str, result: dict) -> str:
         intents = result.get("intents") or []
         tag = f"（{len(intents)} 个争议点：{'、'.join(intents)}）" if len(intents) > 1 else ""
         arts = "、".join(f"{a['law']}{a['article']}" for a in result.get("articles", [])[:4])
-        return f"命中 {result.get('count', 0)} 条{tag}：{arts}"
+        cases = result.get("cases") or []
+        extra = f" · 类案 {len(cases)} 条" if cases else ""
+        return f"命中 {result.get('count', 0)} 条{tag}：{arts}{extra}"
     if tool == "review_contract":
         s = result.get("summary", {}) or {}
         return (f"{s.get('clauses', 0)} 条条款 / {s.get('issues', 0)} 个问题"
@@ -400,6 +407,9 @@ def _run_tool_round(messages, user_message, tools_used, verified_articles, state
             warnings = _fact_warnings(args, user_message)
             if warnings:
                 result = {**result, "fact_warnings": warnings}
+
+        # 工具返回里的数字都算「有出处」，进金额池
+        _collect_amounts(json.dumps(result, ensure_ascii=False), amount_pool)
 
         yield _sse("step", {
             "kind": "tool_result",
@@ -610,6 +620,9 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
         [str(h.get("content", "")) for h in req.history if h.get("role") == "user"]
         + [req.message]
     )
+    # 金额池：用户原话里说过的数字先入池，工具返回的数字在后面逐轮补进去
+    amount_pool: set[float] = set()
+    _collect_amounts(all_user_text, amount_pool)
     tools_used: list[str] = []
     verified_articles: set[str] = set()   # 本次 search_law 实际返回的条号
     state: dict = {
@@ -723,6 +736,10 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
         )
         answer_parts: list[str] = []
         flt = _TokenFilter()
+        # 输出安全闸：按句缓冲把「保证胜诉 / 一定能拿 N 万」改成限定表述，
+        # 不在句中切字（见 src/output_guard.py）。命中记录随 done 事件下发。
+        # allowed_amounts 让闸门顺手做金额出处校验：池外金额换成占位符。
+        guard = SentenceGuard(allowed_amounts=amount_pool)
         for chunk in stream:
             if not chunk.choices:
                 continue
@@ -731,13 +748,22 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             if not piece:
                 continue
             clean = flt.feed(piece)
-            if clean:
-                answer_parts.append(clean)
-                yield _sse("token", {"text": clean})
+            if not clean:
+                continue
+            safe = guard.feed(clean)
+            if safe:
+                answer_parts.append(safe)
+                yield _sse("token", {"text": safe})
         tail = flt.flush()
         if tail:
-            answer_parts.append(tail)
-            yield _sse("token", {"text": tail})
+            safe = guard.feed(tail)
+            if safe:
+                answer_parts.append(safe)
+                yield _sse("token", {"text": safe})
+        rest = guard.flush()
+        if rest:
+            answer_parts.append(rest)
+            yield _sse("token", {"text": rest})
 
         if not "".join(answer_parts).strip():
             fallback = "本次未生成有效回答，请补充关键事实（月薪、工作年限、所在地区）后重试。"
@@ -745,6 +771,7 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             yield _sse("token", {"text": fallback})
 
         audit = _citation_audit("".join(answer_parts), verified_articles)
+        guard_audit = guard_audit_summary(guard.hits)
         _log_run({
             "message_hash": text_hash(req.message),
             "message_len": len(req.message),
@@ -762,6 +789,8 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             "fact_blocks": state["fact_blocks"],
             "citation_total": audit.get("total", 0),
             "citation_unverified": audit.get("unverified", []),
+            "guard_hits": guard_audit.get("hits", 0),
+            "guard_rules": guard_audit.get("rules", {}),
             "duration_ms": int((time.time() - started) * 1000),
         })
         yield _sse("done", {
@@ -774,6 +803,7 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             "fact_blocks": state["fact_blocks"],
             "repaired": repaired,
             "repair_reasons": repair_reasons,
+            "guard_audit": guard_audit,
         })
 
     except Exception as e:  # noqa: BLE001
@@ -788,6 +818,15 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             "duration_ms": int((time.time() - started) * 1000),
         })
         yield _sse("error", {"message": f"Agent 执行失败：{e}"})
+
+
+def _collect_amounts(text: str, pool: set[float]) -> None:
+    """把文本里的数字（含「X万」两种写法）收进金额池。
+
+    金额池 = 用户原话 ∪ 工具返回。回答里出现池外的金额，说明是模型自己推断的，
+    由输出安全闸换成占位符（见 src/output_guard.py 的 allowed_amounts）。
+    """
+    pool |= amounts_in(text)
 
 
 def _model() -> str:
@@ -809,6 +848,7 @@ def run_agent(req: AgentRequest) -> dict:
     citation_audit: dict = {}
     plan_audit: dict = {}
     fact_audit: dict = {}
+    guard_audit: dict = {}
     tool_results: list[dict] = []
     fact_blocks = 0
     repaired = False
@@ -852,6 +892,7 @@ def run_agent(req: AgentRequest) -> dict:
             citation_audit = data.get("citation_audit") or {}
             plan_audit = data.get("plan_audit") or {}
             fact_audit = data.get("fact_audit") or fact_audit
+            guard_audit = data.get("guard_audit") or {}
             fact_blocks = int(data.get("fact_blocks") or 0)
             repaired = bool(data.get("repaired"))
             rounds = int(data.get("rounds") or 0)
@@ -866,6 +907,7 @@ def run_agent(req: AgentRequest) -> dict:
         "plan_audit": plan_audit,
         "fact_audit": fact_audit,
         "fact_blocks": fact_blocks,
+        "guard_audit": guard_audit,
         "tool_results": tool_results,
         "repaired": repaired,
         "repair_reasons": repair_reasons,

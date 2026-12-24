@@ -6,6 +6,9 @@
 """
 import config
 from src.llm import chat
+from src.output_guard import amounts_in
+from src.output_guard import audit as guard_audit
+from src.output_guard import guard_text
 from src.prompts import QA_SYSTEM
 from src.retrieve import search_multi
 
@@ -75,11 +78,17 @@ def answer(question: str, history: list[dict] | None = None, top_k: int = 6):
     messages.append(
         {"role": "user", "content": f"参考资料：\n\n{format_context(hits)}\n\n问题：{question}"}
     )
+    # 输出安全闸：绝对化承诺（保证胜诉 / 一定能拿 N 万）与越界法律意见
+    # 在返回给调用方之前改写成限定表述，命中记录随结果一起给出（见 src/output_guard.py）。
+    # 金额池 = 用户问题 ∪ 检索到的法条原文，两者都没有的金额会被换成占位符。
+    allowed = amounts_in(question) | amounts_in(format_context(hits))
+    clean, hits_guard = guard_text(chat(messages), allowed_amounts=allowed)
     return {
-        "answer": chat(messages),
+        "answer": clean,
         "sources": hits,
         "insufficient": False,
         "intents": plan.intents,
+        "guard_audit": guard_audit(hits_guard),
     }
 
 
