@@ -220,7 +220,7 @@ def test_qa_article_whitelist() -> None:
     """问答链路必须和 /api/agent 一样做条号闭集核验。
 
     不起模型、不联网：把检索与生成都换成固定桩，只验证「白名单从检索命中来」
-    以及「白名单外条号会被就地标注」这两件事确实接上了。
+    「汉字与阿拉伯写法视为同一条」「白名单解析失败时不毁回答」这三件事确实接上了。
     """
     print("\n[10] /api/qa 条号闭集标注（离线桩）")
     import types
@@ -230,34 +230,44 @@ def test_qa_article_whitelist() -> None:
     hits = [{
         "law_name": "中华人民共和国劳动合同法",
         "chapter": "第四章 劳动合同的解除和终止",
-        "article_no": "第四十七条",
-        "text": "经济补偿按劳动者在本单位工作的年限，每满一年支付一个月工资的标准向劳动者支付。",
-        "score": 0.9,
+        "article_no": "第八十二条",
+        "text": "用人单位自用工之日起超过一个月不满一年未与劳动者订立书面劳动合同的，应当向劳动者每月支付二倍的工资。",
+        "score": 0.98,
     }]
-    plan = types.SimpleNamespace(intents=["经济补偿"])
+    plan = types.SimpleNamespace(intents=["二倍工资"])
+    # 模型常见写法是阿拉伯数字（第82条），白名单是汉字（第八十二条），必须视为同一条
     answer_with_fake_citation = (
         "一、核心结论\n"
-        "依据《劳动合同法》第四十七条，用人单位应当支付经济补偿。\n"
+        "依据《劳动合同法》第82条，可以主张二倍工资。\n"
         "另可参考《劳动合同法》第八十九条关于法律责任的规定。"
     )
 
-    saved_search, saved_chat = qa_mod.search_multi, qa_mod.chat
-    saved_sanity = qa_mod.config.sanity_check
-    qa_mod.search_multi = lambda q, top_k=6: (hits, plan)
-    qa_mod.chat = lambda messages: answer_with_fake_citation
-    qa_mod.config.sanity_check = lambda: None
-    try:
-        res = qa_mod.answer("公司裁员有补偿吗")
-    finally:
-        qa_mod.search_multi, qa_mod.chat = saved_search, saved_chat
-        qa_mod.config.sanity_check = saved_sanity
+    def _run(fake_hits, fake_answer):
+        saved_search, saved_chat = qa_mod.search_multi, qa_mod.chat
+        saved_sanity = qa_mod.config.sanity_check
+        qa_mod.search_multi = lambda q, top_k=6: (fake_hits, plan)
+        qa_mod.chat = lambda messages: fake_answer
+        qa_mod.config.sanity_check = lambda: None
+        try:
+            return qa_mod.answer("未签劳动合同可以主张二倍工资吗")
+        finally:
+            qa_mod.search_multi, qa_mod.chat = saved_search, saved_chat
+            qa_mod.config.sanity_check = saved_sanity
 
-    check("白名单取自检索命中", qa_mod.allowed_articles(hits) == {"第四十七条"}, str(qa_mod.allowed_articles(hits)))
-    check("命中条号保留原样", "第四十七条" in res["answer"], res["answer"][:80])
-    check("白名单外条号被标注", "第八十九条" not in res["answer"] and "相关条文（未核验）" in res["answer"],
-          res["answer"][-80:])
+    res = _run(hits, answer_with_fake_citation)
     rules = (res.get("guard_audit") or {}).get("rules") or {}
+    check("白名单取自检索命中", qa_mod.allowed_articles(hits) == {"第八十二条"}, str(qa_mod.allowed_articles(hits)))
+    check("命中条号（阿拉伯写法）保留原样", "第82条" in res["answer"], res["answer"][:60])
+    check("白名单外条号仍被标注", "第八十九条" not in res["answer"] and "相关条文（未核验）" in res["answer"],
+          res["answer"][-60:])
     check("命中记录进 guard_audit", rules.get("条号未核验", 0) >= 1, str(rules))
+
+    # 白名单解析失败：hits 里没有条号 → 不做标注，只记审计，整篇回答保持可读
+    res_bad = _run([{"law_name": "中华人民共和国劳动合同法", "chapter": "第四章", "article_no": "", "text": "…", "score": 0.9}],
+                   answer_with_fake_citation)
+    bad_rules = (res_bad.get("guard_audit") or {}).get("rules") or {}
+    check("白名单解析失败时不标注", res_bad["answer"] == answer_with_fake_citation, res_bad["answer"][:60])
+    check("白名单解析失败有审计", bad_rules.get("白名单解析失败", 0) >= 1, str(bad_rules))
 
 
 def test_law_status_aliases() -> None:
