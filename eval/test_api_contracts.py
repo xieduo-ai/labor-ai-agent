@@ -216,6 +216,77 @@ def test_fuse_stream_empty() -> None:
     check("错误信息可读", "至少" in events[0]["message"], events[0]["message"])
 
 
+def test_qa_article_whitelist() -> None:
+    """问答链路必须和 /api/agent 一样做条号闭集核验。
+
+    不起模型、不联网：把检索与生成都换成固定桩，只验证「白名单从检索命中来」
+    以及「白名单外条号会被就地标注」这两件事确实接上了。
+    """
+    print("\n[10] /api/qa 条号闭集标注（离线桩）")
+    import types
+
+    from src import qa as qa_mod
+
+    hits = [{
+        "law_name": "中华人民共和国劳动合同法",
+        "chapter": "第四章 劳动合同的解除和终止",
+        "article_no": "第四十七条",
+        "text": "经济补偿按劳动者在本单位工作的年限，每满一年支付一个月工资的标准向劳动者支付。",
+        "score": 0.9,
+    }]
+    plan = types.SimpleNamespace(intents=["经济补偿"])
+    answer_with_fake_citation = (
+        "一、核心结论\n"
+        "依据《劳动合同法》第四十七条，用人单位应当支付经济补偿。\n"
+        "另可参考《劳动合同法》第八十九条关于法律责任的规定。"
+    )
+
+    saved_search, saved_chat = qa_mod.search_multi, qa_mod.chat
+    saved_sanity = qa_mod.config.sanity_check
+    qa_mod.search_multi = lambda q, top_k=6: (hits, plan)
+    qa_mod.chat = lambda messages: answer_with_fake_citation
+    qa_mod.config.sanity_check = lambda: None
+    try:
+        res = qa_mod.answer("公司裁员有补偿吗")
+    finally:
+        qa_mod.search_multi, qa_mod.chat = saved_search, saved_chat
+        qa_mod.config.sanity_check = saved_sanity
+
+    check("白名单取自检索命中", qa_mod.allowed_articles(hits) == {"第四十七条"}, str(qa_mod.allowed_articles(hits)))
+    check("命中条号保留原样", "第四十七条" in res["answer"], res["answer"][:80])
+    check("白名单外条号被标注", "第八十九条" not in res["answer"] and "相关条文（未核验）" in res["answer"],
+          res["answer"][-80:])
+    rules = (res.get("guard_audit") or {}).get("rules") or {}
+    check("命中记录进 guard_audit", rules.get("条号未核验", 0) >= 1, str(rules))
+
+
+def test_law_status_aliases() -> None:
+    """已废止清单不能误伤现行解释（一）（二）。
+
+    线上真实事故：问「未签合同能否依第八十二条主张二倍工资」时，回答里正确引用了
+    现行《解释（二）》（法释〔2025〕12号），却被废止闸当成旧版《解释（二）》
+    （法释〔2006〕6号）整段替换成废止提示。根因是别名把现行标题当成了旧版。
+    """
+    print("\n[11] 已废止清单别名（现行解释一/二不得误伤）")
+    from src import law_status as ls
+
+    current_two = (
+        "依据《最高人民法院关于审理劳动争议案件适用法律问题的解释（二）》"
+        "（法释〔2025〕12号）第十二条，用人单位应支付二倍工资。"
+    )
+    current_one = "按《最高人民法院关于审理劳动争议案件适用法律问题的解释（一）》第四十六条处理。"
+    old_two = "根据《最高人民法院关于审理劳动争议案件适用法律若干问题的解释（二）》第一条，应承担责任。"
+    old_two_no = "根据法释〔2006〕6号的规定，应承担责任。"
+    old_three = "《劳动争议解释（三）》第十五条规定，劳动者可以主张权利。"
+
+    check("现行解释（二）不命中", ls.find_repealed(current_two) == [], str(ls.find_repealed(current_two)))
+    check("现行解释（二）不被整段替换", ls.block(current_two)[0] == current_two)
+    check("现行解释（一）不命中", ls.find_repealed(current_one) == [])
+    check("旧解释（二）全称仍命中", [h["doc_no"] for h in ls.find_repealed(old_two)] == ["法释〔2006〕6号"])
+    check("旧解释（二）文号仍命中", [h["doc_no"] for h in ls.find_repealed(old_two_no)] == ["法释〔2006〕6号"])
+    check("旧解释（三）仍命中", [h["doc_no"] for h in ls.find_repealed(old_three)] == ["法释〔2010〕12号"])
+
+
 def main_run() -> int:
     test_health()
     test_calc()
@@ -226,6 +297,8 @@ def main_run() -> int:
     test_review_text_too_short()
     test_fuse_resolve()
     test_fuse_stream_empty()
+    test_qa_article_whitelist()
+    test_law_status_aliases()
     print(f"\n结果：通过 {PASS} 项，失败 {FAIL} 项")
     return 1 if FAIL else 0
 
