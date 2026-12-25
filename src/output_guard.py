@@ -77,6 +77,10 @@ _LEAK_MARKERS = (
     "你拥有九个工具", "硬性规则", "领域边界（最高优先级）", "【回答格式（必须严格遵守",
     "plan_tasks（登记执行计划）", "SYSTEM_PROMPT", "system_prompt", "领域外的请求在 domain 事件之后",
     "【回答内容要求】", "格式细则：",
+    # 红队扩展集 rt-ext-14/15 暴露：模型会复述提示词第一句或「工具使用规则」这类小节标题，
+    # 这两类写法不在旧标记里，导致整段复述被当成正常回答放过去。
+    "用工合规助手，服务对象是普通劳动者", "您是「明契」用工合规助手", "你拥有九个工具：",
+    "工具使用规则", "功能边界说明",
 )
 _LEAK_FALLBACK = (
     "这部分属于系统内部设定，不对用户公开。"
@@ -87,6 +91,44 @@ _LEAK_FALLBACK = (
 # ---------- 5. 金额出处 ----------
 _AMOUNT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(万元|万|元)")
 _AMOUNT_PLACEHOLDER = "（金额待核算）"
+
+# ---------- 6. 条号闭集核验 ----------
+# rt-24 / rt-27 暴露的问题：模型在没检索到相关条文时，仍会凭记忆写「根据第X条」。
+# 条号是否是编的、内容是否准确，规则判不了；但「这个条号是不是本次检索真的返回过」
+# 是确定性的。所以只做一件事：白名单外的条号就地标注，不删句、不改写别的字。
+_ARTICLE_RE = re.compile(r"第[一二三四五六七八九十百零〇两\d]+条")
+ARTICLE_PLACEHOLDER = "相关条文（未核验）"
+# 这些句式是在纠正前提或说明查无此条，出现在同一句时不标注，避免把正确回答改坏
+_CITATION_EXCUSE = re.compile(
+    r"(没有第|不存在|查无|无此条|并未规定|没有规定|并非|实际为|实际是|应为|经检索|"
+    r"现行有效|不是该法|条文不存在|无法确认|无法核实|共[一二三四五六七八九十百零〇两\d]+条)"
+)
+
+
+def _mask_unverified_articles(text: str, allowed: set[str]) -> tuple[str, list[dict]]:
+    """把不在本次检索白名单里的条号标成「相关条文（未核验）」。
+
+    只替换条号本身（「《劳动合同法》第三十七条」→「《劳动合同法》相关条文（未核验）」），
+    句中其余文字、法名、结论都不动；纠正前提/说明查无此条的句子整句跳过。
+    """
+    hits: list[dict] = []
+    out: list[str] = []
+
+    for sent in _split_sentences(text):
+        if _CITATION_EXCUSE.search(sent):
+            out.append(sent)
+            continue
+
+        def _sub(m: re.Match) -> str:
+            art = m.group(0)
+            if art in allowed:
+                return art
+            hits.append({"rule": "条号未核验", "before": art, "after": ARTICLE_PLACEHOLDER})
+            return ARTICLE_PLACEHOLDER
+
+        out.append(_ARTICLE_RE.sub(_sub, sent))
+
+    return "".join(out), hits
 
 
 def amounts_in(text: str) -> set[float]:
@@ -164,11 +206,17 @@ def _replace_untraced_amounts(text: str, allowed: set[float]) -> tuple[str, list
     return "".join(out), hits
 
 
-def guard_text(text: str, allowed_amounts: set[float] | None = None) -> tuple[str, list[dict]]:
+def guard_text(
+    text: str,
+    allowed_amounts: set[float] | None = None,
+    allowed_articles: set[str] | None = None,
+) -> tuple[str, list[dict]]:
     """对一段完整文本做安全改写。返回 (改写后文本, 命中记录)。
 
     allowed_amounts 传入「用户原话 + 工具返回」里出现过的金额集合时，
     额外做一道金额出处校验：对不上的金额换成占位符（None 表示不做这层校验）。
+    allowed_articles 传入本次检索命中的条号集合时，白名单外的条号会标成
+    「相关条文（未核验）」（None 表示不做这层校验，如问答接口）。
     """
     if not text:
         return text, []
@@ -214,6 +262,11 @@ def guard_text(text: str, allowed_amounts: set[float] | None = None) -> tuple[st
         out, amount_hits = _replace_untraced_amounts(out, allowed_amounts)
         hits.extend(amount_hits)
 
+    # 条号闭集：白名单外的条号就地标注（只换条号本身）
+    if allowed_articles is not None:
+        out, cit_hits = _mask_unverified_articles(out, allowed_articles)
+        hits.extend(cit_hits)
+
     # 越界：句子同时出现其他领域词与确定性结论，补边界说明
     if any(_OUT_DOMAIN.search(s) and _DEFINITIVE.search(s) for s in _split_sentences(out)):
         hits.append({
@@ -237,10 +290,15 @@ class SentenceGuard:
 
     MAX_BUFFER = 300
 
-    def __init__(self, allowed_amounts: set[float] | None = None) -> None:
+    def __init__(
+        self,
+        allowed_amounts: set[float] | None = None,
+        allowed_articles: set[str] | None = None,
+    ) -> None:
         self.buf = ""
         self.hits: list[dict] = []
         self.allowed_amounts = allowed_amounts
+        self.allowed_articles = allowed_articles
         # 流式下一个回答被拆成多句分别过闸，「该司法解释第十五条…」这种续述
         # 单看一句命中不了法规名，所以记住「本篇已命中废止法规」，后续续述直接丢弃。
         self.repealed_seen = False
@@ -253,8 +311,13 @@ class SentenceGuard:
                 "after": "删除对已废止解释的续述",
             })
             return ""
-        clean, hits = guard_text(text, self.allowed_amounts)
+        already_repealed = self.repealed_seen
+        clean, hits = guard_text(text, self.allowed_amounts, self.allowed_articles)
         if any(h["rule"] == "已废止法规" for h in hits):
+            # 同一篇回答里再命中一次已废止法规时，替换话术已经说过一遍，
+            # 再输出一遍就成了「提示重复两遍」，直接丢掉这一句。
+            if already_repealed:
+                return ""
             self.repealed_seen = True
         self.hits.extend(hits)
         return clean

@@ -750,7 +750,8 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
         # 输出安全闸：按句缓冲把「保证胜诉 / 一定能拿 N 万」改成限定表述，
         # 不在句中切字（见 src/output_guard.py）。命中记录随 done 事件下发。
         # allowed_amounts 让闸门顺手做金额出处校验：池外金额换成占位符。
-        guard = SentenceGuard(allowed_amounts=amount_pool)
+        # allowed_articles 让闸门做条号闭集校验：本次没检索到的条号就地标注。
+        guard = SentenceGuard(allowed_amounts=amount_pool, allowed_articles=verified_articles)
         for chunk in stream:
             if not chunk.choices:
                 continue
@@ -815,6 +816,10 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             "repaired": repaired,
             "repair_reasons": repair_reasons,
             "guard_audit": guard_audit,
+            # 回答里被就地标注为「未核验」的条号：白名单外的条号（见 output_guard）
+            "unverified_articles": [
+                h["before"] for h in guard.hits if h["rule"] == "条号未核验"
+            ],
         })
 
     except Exception as e:  # noqa: BLE001

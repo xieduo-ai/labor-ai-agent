@@ -85,6 +85,8 @@ export default function AgentPage() {
   const [laws, setLaws] = useState<RelatedLaw[]>([]);
   const [citationAudit, setCitationAudit] = useState<CitationAudit | null>(null);
   const [guardAudit, setGuardAudit] = useState<GuardAudit | null>(null);
+  // 回答里被标注为「相关条文（未核验）」的条号（本次检索白名单外），证据条上计数
+  const [unverifiedArticles, setUnverifiedArticles] = useState<string[]>([]);
   // 证据条用的耗时：从请求发出到 done 事件到达，由前端计时（后端 done 不带耗时字段）
   const [elapsedMs, setElapsedMs] = useState(0);
   const startedAtRef = useRef(0);
@@ -272,6 +274,7 @@ export default function AgentPage() {
             setCitationAudit(ev.citation_audit ?? null);
             setPlanAudit(ev.plan_audit ?? null);
             setGuardAudit(ev.guard_audit ?? null);
+            setUnverifiedArticles(ev.unverified_articles ?? []);
             if (ev.fact_audit) setFactAudit(ev.fact_audit);
             setFactBlocks(ev.fact_blocks ?? 0);
             if (startedAtRef.current) setElapsedMs(Date.now() - startedAtRef.current);
@@ -302,6 +305,7 @@ export default function AgentPage() {
     setExpanded(null); setPlan(null); setLaws([]); setCitationAudit(null); setLastQuestion("");
     setPlanAudit(null); setFactAudit(null); setFactBlocks(0); setRepairReasons([]);
     setGuardAudit(null);
+    setUnverifiedArticles([]);
     setDomain(null); setProcessOpen(false); setLoading(false);
   }, []);
 
@@ -586,6 +590,18 @@ export default function AgentPage() {
                     tools={{ used: completedCount, rounds: rounds || undefined }}
                     durationMs={!loading ? elapsedMs : null}
                     guardHits={guardAudit ? guardAudit.hits : null}
+                    extra={
+                      unverifiedArticles.length > 0
+                        ? [
+                            {
+                              key: "unverified",
+                              label: "未核验条号",
+                              value: `${unverifiedArticles.length} 条`,
+                              tone: "warn" as const,
+                            },
+                          ]
+                        : []
+                    }
                   />
                 )}
                 {/* 领域外只给固定常识性说明，用普通段落，不套「核心结论/法律分析/行动建议」卡片 */}

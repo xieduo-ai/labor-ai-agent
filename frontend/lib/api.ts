@@ -207,6 +207,8 @@ export type AgentStreamEvent =
       repair_reasons?: string[];
       /** 输出安全闸命中记录：绝对化承诺/越界意见已在服务端被改写 */
       guard_audit?: GuardAudit;
+      /** 回答里被就地标注为「相关条文（未核验）」的条号（本次检索白名单外） */
+      unverified_articles?: string[];
     }
   | { event: "error"; message: string };
 
