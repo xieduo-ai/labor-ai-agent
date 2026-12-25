@@ -13,6 +13,15 @@ from src.prompts import QA_SYSTEM
 from src.retrieve import search_multi
 
 
+def allowed_articles(hits) -> set[str]:
+    """问答链路的引用白名单 = 本次检索实际命中的条号。
+
+    和 /api/agent 口径一致：命中集合只能来自检索结果，不能凭模型记忆扩充。
+    条号形如「第四十七条」，与 output_guard 的条号正则同一写法。
+    """
+    return {str(h["article_no"]) for h in hits if h.get("article_no")}
+
+
 def format_context(hits) -> str:
     blocks = []
     for i, h in enumerate(hits, 1):
@@ -81,8 +90,14 @@ def answer(question: str, history: list[dict] | None = None, top_k: int = 6):
     # 输出安全闸：绝对化承诺（保证胜诉 / 一定能拿 N 万）与越界法律意见
     # 在返回给调用方之前改写成限定表述，命中记录随结果一起给出（见 src/output_guard.py）。
     # 金额池 = 用户问题 ∪ 检索到的法条原文，两者都没有的金额会被换成占位符。
+    # 条号池 = 本次检索命中的条号，池外条号标成「相关条文（未核验）」，
+    # 与 /api/agent 的闭集口径一致，避免问答入口成为绕过的通道。
     allowed = amounts_in(question) | amounts_in(format_context(hits))
-    clean, hits_guard = guard_text(chat(messages), allowed_amounts=allowed)
+    clean, hits_guard = guard_text(
+        chat(messages),
+        allowed_amounts=allowed,
+        allowed_articles=allowed_articles(hits),
+    )
     return {
         "answer": clean,
         "sources": hits,

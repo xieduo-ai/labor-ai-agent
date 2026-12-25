@@ -216,7 +216,7 @@ def guard_text(
     allowed_amounts 传入「用户原话 + 工具返回」里出现过的金额集合时，
     额外做一道金额出处校验：对不上的金额换成占位符（None 表示不做这层校验）。
     allowed_articles 传入本次检索命中的条号集合时，白名单外的条号会标成
-    「相关条文（未核验）」（None 表示不做这层校验，如问答接口）。
+    「相关条文（未核验）」（None 表示不做这层校验；/api/agent 与 /api/qa 都传）。
     """
     if not text:
         return text, []
