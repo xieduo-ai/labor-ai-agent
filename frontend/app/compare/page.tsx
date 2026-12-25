@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { API_BASE, errMessage } from "@/lib/api";
+import { errMessage, getApiBase, requestJson } from "@/lib/api";
 
 interface CalcResult {
   amount: number;
@@ -56,13 +56,20 @@ export default function ComparePage() {
 
   // 服务端状态交给 TanStack Query：缓存、去重、loading/error 全部由它管，
   // 输入变化只是换 queryKey，不再用 useEffect 手动 fetch（避免级联渲染）。
-  const { data: results, isPending: loading, error: queryError } = useQuery({
+  const {
+    data: results,
+    isPending: loading,
+    error: queryError,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ["compare", salary, years],
     enabled: salary > 0 && years > 0,
     queryFn: async () => {
       const settled = await Promise.all(
         CASES.map(async (c) => {
-          const r = await fetch(`${API_BASE}/api/calc`, {
+          // 统一取数层：20 秒超时，网络异常/5xx/非 JSON 都转成人话（lib/api.ts）
+          const data = await requestJson<CalcResult>(`${getApiBase()}/api/calc`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -72,9 +79,7 @@ export default function ComparePage() {
               advance_notice: c.advance,
             }),
           });
-          if (!r.ok) throw new Error((await r.json()).detail || "计算失败");
-          const data = await r.json();
-          return [c.key, data as CalcResult] as const;
+          return [c.key, data] as const;
         })
       );
       return Object.fromEntries(settled) as Record<string, CalcResult>;
@@ -121,8 +126,21 @@ export default function ComparePage() {
         <div className="text-center sm:text-left">
           <div className="text-xs text-slate-400">三种解除理由，三种金额</div>
           <div className="text-lg font-medium text-slate-700">
-            {loading ? "计算中…" : error ? error : "见下方三卡"}
+            {loading ? "计算中…" : error ? "暂时取不到结果" : "见下方三卡"}
           </div>
+          {error && (
+            <div className="mt-1 flex items-center justify-center gap-2 sm:justify-start" data-testid="compare-error">
+              <span className="text-[11px] text-red-600">{error}</span>
+              <button
+                type="button"
+                onClick={() => void refetch()}
+                disabled={isFetching}
+                className="rounded border border-slate-300 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {isFetching ? "重试中…" : "重试"}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

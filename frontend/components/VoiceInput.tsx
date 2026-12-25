@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { API_BASE } from "@/lib/api";
+import { getApiBase } from "@/lib/api";
 
 // 浏览器能力探测用 useSyncExternalStore：SSR 固定返回 false，
 // 水合后读真实值，避免在 effect 里同步 setState 造成级联渲染（React 19 lint 规则）。
@@ -145,7 +145,7 @@ export function VoiceInput({
     try {
       const fd = new FormData();
       fd.append("file", blob, "audio.wav");
-      const r = await fetch(`${API_BASE}/api/transcribe`, {
+      const r = await fetch(`${getApiBase()}/api/transcribe`, {
         method: "POST",
         body: fd,
       });

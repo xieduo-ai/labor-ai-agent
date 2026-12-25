@@ -1,8 +1,32 @@
-// 后端 API 地址。本地开发用 localhost:8000，部署后通过 NEXT_PUBLIC_API_BASE 注入。
-// 用 ?? 而非 ||：显式注入空字符串时表示「同源」（备用镜像由同一进程托管前后端），
-// 未注入时仍回落本地后端，保证本地开发 / Railway 现有部署行为不变。
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000";
+// 后端 API 地址：**运行时判定**，不能在模块加载期就烤死。
+//
+// 事故背景：静态导出时 Dockerfile 没注入 NEXT_PUBLIC_API_BASE，旧写法把
+// "http://localhost:8000" 烤进了 chunk，浏览器在线上打开站点后所有请求都打向
+// 访客本机的 8000 端口，必然 Failed to fetch。
+//
+// 规则（优先级从高到低）：
+//   1. 显式注入的 NEXT_PUBLIC_API_BASE（含显式空串 = 同源相对路径）；
+//   2. 浏览器里 host 是 localhost / 127.0.0.1 → 本地后端 http://localhost:8000；
+//   3. 其余情况（线上域名、SSR/构建期无 window）→ 空串（同源相对路径）。
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function resolveApiBase(hostname?: string | null): string {
+  const injected = process.env.NEXT_PUBLIC_API_BASE;
+  if (typeof injected === "string") return injected.replace(/\/$/, "");
+
+  const host =
+    hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
+  if (!host) return ""; // SSR / 静态导出期：不固定任何绝对地址
+  return LOCAL_HOSTS.has(host) ? "http://localhost:8000" : "";
+}
+
+let apiBaseCache: string | null = null;
+
+/** 首次调用时求值并缓存：避免模块加载期（window 还不存在）就定下来。 */
+export function getApiBase(): string {
+  if (apiBaseCache === null) apiBaseCache = resolveApiBase();
+  return apiBaseCache;
+}
 
 // ---------- 类型（与后端 pydantic 模型一一对应） ----------
 
@@ -244,7 +268,7 @@ export async function askQA(
   question: string,
   history: Array<{ role: "user" | "assistant"; content: string }> = []
 ): Promise<QAResponse> {
-  const r = await fetch(`${API_BASE}/api/qa`, {
+  const r = await fetch(`${getApiBase()}/api/qa`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question, history }),
@@ -306,7 +330,7 @@ export async function streamReview(
   path?: string
 ): Promise<void> {
   const isForm = payload instanceof FormData;
-  const url = `${API_BASE}${path ?? (isForm ? "/api/review" : "/api/review_text")}`;
+  const url = `${getApiBase()}${path ?? (isForm ? "/api/review" : "/api/review_text")}`;
   await sseRequest(
     url,
     {
@@ -333,7 +357,7 @@ export async function streamAgent(
   signal?: AbortSignal
 ): Promise<void> {
   await sseRequest(
-    `${API_BASE}/api/agent/stream`,
+    `${getApiBase()}/api/agent/stream`,
     {
       method: "POST",
       signal,
@@ -450,7 +474,7 @@ export async function streamFuse(
   signal?: AbortSignal
 ): Promise<void> {
   await sseRequest(
-    `${API_BASE}/api/fuse/stream`,
+    `${getApiBase()}/api/fuse/stream`,
     { method: "POST", signal, body: form },
     (ev) => onEvent(ev as unknown as FuseStreamEvent)
   );
@@ -461,7 +485,7 @@ export async function resolveFuse(
   table: FuseTable,
   decisions: Record<string, string>
 ): Promise<{ table: FuseTable; applied: string[]; rejected: Array<{ slot: string; reason: string }> }> {
-  const r = await fetch(`${API_BASE}/api/fuse/resolve`, {
+  const r = await fetch(`${getApiBase()}/api/fuse/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ table, decisions }),
@@ -550,7 +574,7 @@ export interface SearchVizCase {
 
 /** 检索过程剖析：改写前后 query、命中层、重排得分、高亮位置 */
 export async function fetchSearchViz(question: string, topK = 6): Promise<SearchViz> {
-  const r = await fetch(`${API_BASE}/api/search/viz`, {
+  const r = await fetch(`${getApiBase()}/api/search/viz`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question, top_k: topK }),
@@ -594,7 +618,7 @@ export async function saveReplay(
   events: Array<Record<string, unknown>>,
   summary?: Record<string, unknown> | null
 ): Promise<{ id: string; event_count: number; created_at: string }> {
-  const r = await fetch(`${API_BASE}/api/replay/save`, {
+  const r = await fetch(`${getApiBase()}/api/replay/save`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ kind, label, events, summary: summary ?? null }),
@@ -612,14 +636,14 @@ export async function saveReplay(
 }
 
 export async function listReplays(limit = 20): Promise<ReplayRunMeta[]> {
-  const r = await fetch(`${API_BASE}/api/replay/runs?limit=${limit}`);
+  const r = await fetch(`${getApiBase()}/api/replay/runs?limit=${limit}`);
   if (!r.ok) throw new Error("回放列表读取失败");
   const data = await r.json();
   return (data.runs ?? []) as ReplayRunMeta[];
 }
 
 export async function fetchReplay(runId: string): Promise<ReplayRun> {
-  const r = await fetch(`${API_BASE}/api/replay/runs/${encodeURIComponent(runId)}`);
+  const r = await fetch(`${getApiBase()}/api/replay/runs/${encodeURIComponent(runId)}`);
   if (!r.ok) {
     let detail = "";
     try {
@@ -634,6 +658,91 @@ export async function fetchReplay(runId: string): Promise<ReplayRun> {
 
 // ---------- 工具 ----------
 
+/**
+ * 取数失败时的可读错误。kind 用来区分「网络层没连上」与「业务层拒绝」，
+ * 界面只展示 message，技术细节（原始异常、HTTP 体）走 console.error。
+ */
+export class ApiError extends Error {
+  kind: "timeout" | "network" | "server" | "business";
+  status?: number;
+
+  constructor(kind: ApiError["kind"], message: string, status?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+/** 取数默认超时：容器冷启动要十几秒，但不应无限转圈 */
+export const REQUEST_TIMEOUT_MS = 20000;
+
+/**
+ * 统一的 JSON 取数：网络异常 / 超时 / 非 JSON 响应 / 5xx 都转成人话再抛。
+ * 浏览器原文（Failed to fetch、Unexpected token '<'）不再出现在界面上。
+ */
+export async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // 外部 signal（如组件卸载）也要能中断
+  const outer = init?.signal;
+  if (outer) {
+    if (outer.aborted) ctrl.abort();
+    else outer.addEventListener("abort", () => ctrl.abort(), { once: true });
+  }
+
+  let r: Response;
+  try {
+    r = await fetch(url, { ...init, signal: ctrl.signal });
+  } catch (e) {
+    if (ctrl.signal.aborted) {
+      console.error("[api] 请求超时", url, e);
+      throw new ApiError("timeout", `请求超时（${Math.round(timeoutMs / 1000)} 秒），请点重试`);
+    }
+    console.error("[api] 网络请求失败", url, e);
+    throw new ApiError("network", "暂时连不上服务，请点重试");
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!r.ok) {
+    let detail = "";
+    try {
+      detail = (await r.json()).detail || "";
+    } catch (e) {
+      console.error("[api] 错误响应不是 JSON", url, r.status, e);
+    }
+    if (r.status >= 500) throw new ApiError("server", "服务暂时不可用，请稍后点重试", r.status);
+    throw new ApiError("business", detail || `请求失败（HTTP ${r.status}）`, r.status);
+  }
+
+  try {
+    return (await r.json()) as T;
+  } catch (e) {
+    console.error("[api] 响应不是合法 JSON", url, e);
+    throw new ApiError("server", "服务返回异常，请点重试", r.status);
+  }
+}
+
 export function errMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  if (e instanceof ApiError) return e.message;
+  // 兼容历史代码里直接 throw new Error("Failed to fetch") 的情况
+  const raw = e instanceof Error ? e.message : String(e);
+  if (/failed to fetch|networkerror|load failed|fetch failed/i.test(raw)) {
+    console.error("[api] 网络层异常", e);
+    return "暂时连不上服务，请点重试";
+  }
+  if (/abort/i.test(raw)) {
+    console.error("[api] 请求被中断", e);
+    return "请求超时或已取消，请点重试";
+  }
+  if (/unexpected token|is not valid json|json/i.test(raw)) {
+    console.error("[api] 响应解析失败", e);
+    return "服务返回异常，请点重试";
+  }
+  return raw;
 }

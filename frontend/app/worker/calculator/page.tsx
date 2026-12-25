@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { API_BASE, errMessage } from "@/lib/api";
+import { errMessage, getApiBase, requestJson } from "@/lib/api";
 
 type Scenario = string;
 
@@ -126,7 +126,8 @@ export default function Calculator() {
     }
     setLoading(true);
     try {
-      const r = await fetch(`${API_BASE}/api/calc`, {
+      // 统一取数层：20 秒超时，网络异常/5xx/非 JSON 都转成人话（lib/api.ts）
+      const data = await requestJson<CalcResult>(`${getApiBase()}/api/calc`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -143,9 +144,8 @@ export default function Calculator() {
           injury_grade: grade ? parseInt(grade, 10) : 10,
         }),
       });
-      if (!r.ok) throw new Error((await r.json()).detail || "计算失败");
       // 字段缺失在这里补齐，渲染层只处理归一后的结果
-      setResult(normalizeResult(await r.json()));
+      setResult(normalizeResult(data));
     } catch (e) {
       setError(errMessage(e));
     } finally {
@@ -306,7 +306,19 @@ export default function Calculator() {
           </p>
         </details>
 
-        {error && <div className="text-sm text-red-600">{error}</div>}
+        {error && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-red-600" data-testid="calc-error">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={calc}
+              disabled={loading}
+              className="rounded border border-slate-300 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+            >
+              重试
+            </button>
+          </div>
+        )}
 
         <button
           onClick={calc}

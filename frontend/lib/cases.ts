@@ -1,6 +1,6 @@
 // 案件工作台 API：与后端 api/cases.py 的返回结构一一对应。
 // 所有金额都来自后端计算器，前端只做展示，不做任何加减。
-import { API_BASE } from "./api";
+import { getApiBase, requestJson } from "./api";
 
 export interface SavedInfo {
   case_id: string;
@@ -258,23 +258,14 @@ export interface VersionItem {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(`${API_BASE}${path}`, {
+  // 走统一取数层：20 秒超时、网络异常/5xx/非 JSON 都转成人话（见 lib/api.ts）
+  return requestJson<T>(`${getApiBase()}${path}`, {
     cache: "no-store",
     ...init,
     headers: init?.body
       ? { "Content-Type": "application/json", ...(init.headers || {}) }
       : init?.headers,
   });
-  if (!r.ok) {
-    let detail = "";
-    try {
-      detail = (await r.json()).detail || "";
-    } catch {
-      /* 非 JSON 错误体 */
-    }
-    throw new Error(detail || `请求失败（HTTP ${r.status}）`);
-  }
-  return r.json() as Promise<T>;
 }
 
 export interface AnalyzeCasePayload {
@@ -341,7 +332,7 @@ export function documentExportUrl(
   documentId: string,
   fmt: "docx" | "md" = "docx"
 ) {
-  return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}/export?format=${fmt}`;
+  return `${getApiBase()}/api/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}/export?format=${fmt}`;
 }
 
 export function listVersions(caseId: string) {

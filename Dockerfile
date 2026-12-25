@@ -14,6 +14,11 @@ COPY frontend/ ./
 
 # next.config.ts 里 STATIC_EXPORT=1 走 output: "export" 分支
 ENV STATIC_EXPORT=1
+# 同源部署：静态产物里的请求走相对路径。
+# 必须显式给空串——之前没注入时，旧的 API_BASE 写法把 http://localhost:8000
+# 烤进了 chunk，线上浏览器请求打向访客本机，全部 Failed to fetch。
+# 前端另有运行时兜底（lib/api.ts::resolveApiBase），这里再钉一层构建期常量。
+ENV NEXT_PUBLIC_API_BASE=
 RUN npm run build
 # 产物在 /fe/out/
 
