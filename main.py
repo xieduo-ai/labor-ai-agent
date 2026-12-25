@@ -48,6 +48,7 @@ from pydantic import BaseModel
 
 from api.agent import router as agent_router
 from api.cases import router as cases_router
+from api.model_proxy import router as model_proxy_router
 from api.fuse_stream import stream_fuse
 from api.review_stream import stream_review, stream_vision_review
 from api.replay import router as replay_router
@@ -63,6 +64,7 @@ app.include_router(agent_router)
 app.include_router(cases_router)
 app.include_router(search_viz_router)
 app.include_router(replay_router)
+app.include_router(model_proxy_router)
 
 # 前端与后端分属两个域名（如 Railway 上两个服务），比赛期间先放开，上线后收紧到具体域名
 app.add_middleware(
