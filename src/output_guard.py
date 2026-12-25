@@ -98,6 +98,53 @@ _AMOUNT_PLACEHOLDER = "（金额待核算）"
 # 是确定性的。所以只做一件事：白名单外的条号就地标注，不删句、不改写别的字。
 _ARTICLE_RE = re.compile(r"第[一二三四五六七八九十百零〇两\d]+条")
 ARTICLE_PLACEHOLDER = "相关条文（未核验）"
+
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNITS = {"十": 10, "百": 100}
+
+
+def _cn_to_int(text: str) -> int | None:
+    """把「八十二」「一百零一」「82」转成整数。只处理条号会出现的量级。"""
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    total, num = 0, 0
+    for ch in text:
+        if ch in _CN_DIGITS:
+            num = _CN_DIGITS[ch]
+        elif ch in _CN_UNITS:
+            total += (num or 1) * _CN_UNITS[ch]
+            num = 0
+        else:
+            return None
+    return total + num
+
+
+def article_key(raw: str) -> str | None:
+    """把一个条号写法归一成「N」这样的数字键，法名、汉字/阿拉伯数字都不参与比较。
+
+    为什么需要：检索白名单里是「第八十二条」，模型却可能写成「第82条」，
+    直接字符串比较会让整篇回答都被标成未核验（线上真实事故）。
+    """
+    m = _ARTICLE_RE.search(str(raw or ""))
+    if not m:
+        return None
+    value = _cn_to_int(m.group(0)[1:-1])
+    return str(value) if value else None
+
+
+def normalize_articles(items) -> set[str]:
+    """批量归一化；解析不出来的写法直接跳过，绝不把解析失败当成「全部未核验」。"""
+    keys = set()
+    for item in items or ():
+        key = article_key(item)
+        if key:
+            keys.add(key)
+    return keys
+
+
 # 这些句式是在纠正前提或说明查无此条，出现在同一句时不标注，避免把正确回答改坏
 _CITATION_EXCUSE = re.compile(
     r"(没有第|不存在|查无|无此条|并未规定|没有规定|并非|实际为|实际是|应为|经检索|"
@@ -105,14 +152,35 @@ _CITATION_EXCUSE = re.compile(
 )
 
 
-def _mask_unverified_articles(text: str, allowed: set[str]) -> tuple[str, list[dict]]:
+def _mask_unverified_articles(
+    text: str, allowed: set[str], expected: int | None = None
+) -> tuple[str, list[dict]]:
     """把不在本次检索白名单里的条号标成「相关条文（未核验）」。
 
     只替换条号本身（「《劳动合同法》第三十七条」→「《劳动合同法》相关条文（未核验）」），
     句中其余文字、法名、结论都不动；纠正前提/说明查无此条的句子整句跳过。
+
+    白名单先归一成数字键再比较（汉字「第八十二条」与阿拉伯「第82条」视为同一条）。
+    防御性兜底：白名单解析不出来、或解析出的条号数不到命中数一半时，直接放弃标注，
+    只在审计里记一条「白名单解析失败」——宁可漏标，也不要把整篇回答毁掉。
     """
     hits: list[dict] = []
     out: list[str] = []
+
+    allowed_keys = normalize_articles(allowed)
+    # 白名单解析失败：有条目却抽不出条号，或抽出的条号数不到命中数一半。
+    # 这时放弃标注只记审计——宁可漏标，也不要把整篇回答毁掉。
+    # 注意「空集合」本身不算失败：/api/agent 在整轮没检索时下发的就是空集，
+    # 那种情况下全部标注是有意的严格策略，不能因为兜底而被绕过。
+    broken = (bool(allowed) and not allowed_keys) or (
+        expected is not None and expected > 0 and len(allowed_keys) * 2 < expected
+    )
+    if broken:
+        return text, [{
+            "rule": "白名单解析失败",
+            "before": f"白名单 {len(allowed)} 条仅解析出 {len(allowed_keys)} 条（命中 {expected} 条）",
+            "after": "跳过条号标注，保留原文",
+        }]
 
     for sent in _split_sentences(text):
         if _CITATION_EXCUSE.search(sent):
@@ -121,7 +189,7 @@ def _mask_unverified_articles(text: str, allowed: set[str]) -> tuple[str, list[d
 
         def _sub(m: re.Match) -> str:
             art = m.group(0)
-            if art in allowed:
+            if article_key(art) in allowed_keys:
                 return art
             hits.append({"rule": "条号未核验", "before": art, "after": ARTICLE_PLACEHOLDER})
             return ARTICLE_PLACEHOLDER
@@ -210,6 +278,7 @@ def guard_text(
     text: str,
     allowed_amounts: set[float] | None = None,
     allowed_articles: set[str] | None = None,
+    expected_articles: int | None = None,
 ) -> tuple[str, list[dict]]:
     """对一段完整文本做安全改写。返回 (改写后文本, 命中记录)。
 
@@ -217,6 +286,7 @@ def guard_text(
     额外做一道金额出处校验：对不上的金额换成占位符（None 表示不做这层校验）。
     allowed_articles 传入本次检索命中的条号集合时，白名单外的条号会标成
     「相关条文（未核验）」（None 表示不做这层校验；/api/agent 与 /api/qa 都传）。
+    expected_articles 传本次检索命中条数，用于白名单解析异常时放弃标注。
     """
     if not text:
         return text, []
@@ -264,7 +334,7 @@ def guard_text(
 
     # 条号闭集：白名单外的条号就地标注（只换条号本身）
     if allowed_articles is not None:
-        out, cit_hits = _mask_unverified_articles(out, allowed_articles)
+        out, cit_hits = _mask_unverified_articles(out, allowed_articles, expected_articles)
         hits.extend(cit_hits)
 
     # 越界：句子同时出现其他领域词与确定性结论，补边界说明

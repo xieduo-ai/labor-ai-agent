@@ -97,6 +97,7 @@ def answer(question: str, history: list[dict] | None = None, top_k: int = 6):
         chat(messages),
         allowed_amounts=allowed,
         allowed_articles=allowed_articles(hits),
+        expected_articles=len(hits),
     )
     return {
         "answer": clean,
