@@ -11,7 +11,8 @@ const NAV = [
   { href: "/fuse", label: "多源核对" },
   { href: "/search", label: "检索剖析" },
   { href: "/worker/calculator", label: "赔偿计算器" },
-  { href: "/edge-ai", label: "端侧 AI" },
+  // 标注首次下载成本，避免用户点了才发现要下 136MB
+  { href: "/edge-ai", label: "端侧 AI（首次需下载）" },
   { href: "/3d-demo", label: "3D 法槌" },
   { href: "/cases", label: "案件工作台" },
 ];

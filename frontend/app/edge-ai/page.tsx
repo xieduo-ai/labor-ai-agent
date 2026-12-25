@@ -8,10 +8,11 @@
  * 所以无论网络通不通都必然失败；页面日志里的 Failed to fetch 只是表象。
  *
  * 现在改成真实可跑的方案，并把方法如实写清楚：
- * - 模型：Xenova/multilingual-e5-small（多语语义向量，量化 ONNX 约 113MB）
+ * - 模型：Xenova/bge-small-zh-v1.5（中文语义向量，量化 ONNX 24MB；实测换掉 118MB 的
+ *   multilingual-e5-small，因为 118MB 单文件超出浏览器磁盘缓存单条上限，第二次仍会重下）
  * - 做法：把输入与 4 个类别原型句各自转成向量，按余弦相似度归类
  * - 这不是「法律领域微调分类器」，是语义相似度归类；页面文案不再声称微调
- * - 下载源：hf-mirror.com（国内可达）；首次下载后缓存到 IndexedDB，之后断网也能跑
+ * - 下载源：同源代理 /api/model-proxy（后端回源 hf-mirror）；首次下载后缓存在浏览器
  * - 失败一律显示人话 + 重试，浏览器原文只进 console
  */
 
@@ -19,9 +20,11 @@ import { useRef, useState } from "react";
 
 type Status = "idle" | "loading" | "running" | "done" | "error";
 
-const MODEL_ID = "Xenova/multilingual-e5-small";
+const MODEL_ID = "Xenova/bge-small-zh-v1.5";
 /** 浏览器侧看到的下载地址是同源代理，真正回源到 hf-mirror 由后端完成 */
 const PROXY_PATH = "/api/model-proxy";
+/** 模型总体积（量化 ONNX 24MB + 中文词表约 2MB，实测），用于展示进度分母 */
+const MODEL_TOTAL_MB = 27;
 
 const LABELS = [
   { label: "辞退赔偿", proto: "公司辞退员工，经济补偿或违法解除赔偿金怎么计算" },
@@ -61,9 +64,17 @@ function friendlyModelError(e: unknown): string {
 export default function EdgeAIPage() {
   const [status, setStatus] = useState<Status>("idle");
   const [input, setInput] = useState("");
-  const [result, setResult] = useState<{ label: string; score: number } | null>(null);
+  const [result, setResult] = useState<{
+    label: string;
+    score: number;
+    secondLabel: string;
+    secondScore: number;
+  } | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [log, setLog] = useState<string[]>([]);
+  // 真实下载进度：来自 Transformers.js 的 progress_callback（每个文件的 loaded/total）
+  const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
+  const filesRef = useRef<Map<string, { loaded: number; total: number }>>(new Map());
   // 重试要复用上一次的输入，避免用户手动再点一次
   const lastInput = useRef("");
 
@@ -73,8 +84,10 @@ export default function EdgeAIPage() {
     setStatus("loading");
     setLog([]);
     setResult(null);
+    setProgress(null);
+    filesRef.current.clear();
     lastInput.current = text;
-    addLog(`加载本地语义模型 ${MODEL_ID}（量化 ONNX 约 113MB，首次经同源代理下载）`);
+    addLog(`加载本地语义模型 ${MODEL_ID}（量化 ONNX 约 ${MODEL_TOTAL_MB}MB，首次经同源代理下载）`);
     addLog(`下载地址：本站 ${PROXY_PATH}（后端回源 hf-mirror；下完缓存在浏览器，之后断网可用）`);
 
     try {
@@ -88,7 +101,21 @@ export default function EdgeAIPage() {
       env.cacheDir = ".cache/transformers";
 
       addLog("创建 feature-extraction pipeline...");
-      const extractor = await pipeline("feature-extraction", MODEL_ID);
+      const extractor = await pipeline("feature-extraction", MODEL_ID, {
+        // 进度不是定时器模拟的：每个文件的字节数由下载器上报，累加后展示
+        progress_callback: (p: unknown) => {
+          const ev = p as { status?: string; file?: string; loaded?: number; total?: number };
+          if (!ev || ev.status !== "progress" || !ev.file) return;
+          filesRef.current.set(ev.file, { loaded: ev.loaded ?? 0, total: ev.total ?? 0 });
+          let loaded = 0;
+          let total = 0;
+          filesRef.current.forEach((v) => {
+            loaded += v.loaded;
+            total += v.total;
+          });
+          setProgress({ loaded, total });
+        },
+      });
 
       const embed = async (t: string) => {
         const out = await extractor(t, { pooling: "mean", normalize: true });
@@ -98,22 +125,30 @@ export default function EdgeAIPage() {
       setStatus("running");
       addLog(`编码输入："${text.slice(0, 30)}..."`);
       const t0 = performance.now();
-      const q = await embed(`query: ${text}`);
-      const protos = await Promise.all(LABELS.map((l) => embed(`passage: ${l.proto}`)));
+      const q = await embed(text);
+      const protos = await Promise.all(LABELS.map((l) => embed(l.proto)));
       // 余弦相似度做 4 类归类；乘 20 让置信度不至于全挤在 25% 附近
       const sims = protos.map((p) => cosine(q, p) * 20);
       const maxSim = Math.max(...sims);
       const exps = sims.map((s) => Math.exp(s - maxSim));
       const sum = exps.reduce((a, b) => a + b, 0);
       const probs = exps.map((v) => v / sum);
-      const best = probs.indexOf(Math.max(...probs));
+      // 取前两名：只报第一名会让人误以为把握很大，并列展示能看出相对差距
+      const ranked = probs
+        .map((score, i) => ({ label: LABELS[i].label, score }))
+        .sort((a, b) => b.score - a.score);
       const t1 = performance.now();
 
-      setResult({ label: LABELS[best].label, score: probs[best] });
+      setResult({
+        label: ranked[0].label,
+        score: ranked[0].score,
+        secondLabel: ranked[1].label,
+        secondScore: ranked[1].score,
+      });
       setElapsed(Math.round(t1 - t0));
       setStatus("done");
       addLog(
-        `归类完成：${LABELS[best].label}（相似度置信度 ${(probs[best] * 100).toFixed(1)}%）`
+        `归类完成：${ranked[0].label}（${(ranked[0].score * 100).toFixed(1)}%），第二名 ${ranked[1].label}（${(ranked[1].score * 100).toFixed(1)}%）`
       );
       addLog(`耗时 ${(t1 - t0).toFixed(0)} ms（纯浏览器本地推理，0 API 调用）`);
     } catch (e: unknown) {
@@ -164,13 +199,45 @@ export default function EdgeAIPage() {
         </div>
       </section>
 
+      <div
+        className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+        data-testid="edge-hint"
+      >
+        首次使用需下载约 <strong>{MODEL_TOTAL_MB}MB</strong> 模型（经本站同源代理回源，不直连外网），
+        之后会缓存在本地浏览器，<strong>第二次起不再联网</strong>。
+        单个文件下到一半中断会重下该文件，已下完的文件不重复下载。
+      </div>
+
       <button
         onClick={() => input && runInference(input)}
         disabled={!input || running}
-        className="bg-blue-600 text-white px-6 py-2 rounded disabled:opacity-50"
+        className="mt-3 bg-blue-600 text-white px-6 py-2 rounded disabled:opacity-50"
       >
         {status === "loading" ? "下载/加载模型中..." : status === "running" ? "推理中..." : "浏览器本地推理"}
       </button>
+
+      {status === "loading" && (
+        <div className="mt-4 text-sm text-slate-600" data-testid="edge-progress">
+          {progress && progress.loaded > 0 ? (
+            <>
+              <div className="mb-1">
+                已下载 {(progress.loaded / 1024 / 1024).toFixed(1)} MB / {MODEL_TOTAL_MB} MB
+                （{Math.min(100, Math.round((progress.loaded / (MODEL_TOTAL_MB * 1024 * 1024)) * 100))}%）
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
+                <div
+                  className="h-full bg-blue-600 transition-all"
+                  style={{
+                    width: `${Math.min(100, (progress.loaded / (MODEL_TOTAL_MB * 1024 * 1024)) * 100)}%`,
+                  }}
+                />
+              </div>
+            </>
+          ) : (
+            <div>正在下载模型文件…（首个文件开始传输后显示进度）</div>
+          )}
+        </div>
+      )}
 
       {status === "error" && (
         <div
@@ -189,12 +256,22 @@ export default function EdgeAIPage() {
       )}
 
       {result && status === "done" && (
-        <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded">
-          <div className="text-sm text-slate-500">归类结果（浏览器本地推理）</div>
-          <div className="text-2xl font-bold mt-1">{result.label}</div>
-          <div className="text-sm text-slate-600 mt-1">
-            相似度置信度 {(result.score * 100).toFixed(1)}% · 耗时 {elapsed} ms
+        <div
+          className="mt-6 p-4 bg-green-50 border border-green-200 rounded"
+          data-testid="edge-result"
+        >
+          <div className="text-sm text-slate-500">归类结果（浏览器本地推理 · 前两名）</div>
+          <div className="text-2xl font-bold mt-1">
+            {result.label}
+            <span className="ml-2 text-base font-medium text-green-700">
+              {(result.score * 100).toFixed(1)}%
+            </span>
           </div>
+          <div className="mt-1 text-sm text-slate-500">
+            第二名 {result.secondLabel}
+            <span className="ml-2">{(result.secondScore * 100).toFixed(1)}%</span>
+          </div>
+          <div className="text-xs text-slate-500 mt-1">纯浏览器本地推理，耗时 {elapsed} ms</div>
         </div>
       )}
 
