@@ -21,10 +21,7 @@ router = APIRouter(prefix="/api/model-proxy", tags=["edge-ai"])
 
 UPSTREAM = "https://hf-mirror.com"
 # 只放行端侧演示用到的模型目录，防止被当成任意代理
-ALLOWED_PREFIXES = (
-    "Xenova/bge-small-zh-v1.5/",
-    "Xenova/multilingual-e5-small/",
-)
+ALLOWED_PREFIXES = ("Xenova/bge-small-zh-v1.5/",)
 TIMEOUT = (10, 300)
 
 

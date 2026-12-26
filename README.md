@@ -25,7 +25,7 @@
 | **案件沉淀** | 一次性问答，问完就丢 | **Case OS**：事实带出处、版本可回滚、文书可导出 Word | 7 个演示案件全走确定性链路 |
 | **多源证据** | 图片/语音各自转完文字就各走各的 | **四路输入并到同一张事实表**，同一项出现两个值时不静默取值，摆出两边原话等用户裁决 | `src/fusion.py`（离线 45 项断言）；`/fuse` 页可现场演示「工资条 6500 vs 语音 8000」 |
 | **外部接入** | 只有自家前端 | **MCP Server**：8 个工具，Claude/Cursor 直接调 | `eval/test_mcp_server.py` 实测握手 |
-| **端侧智能** | 全部走云端 API | **Transformers.js**：浏览器本地跑法律分类模型 | `/edge-ai` 页 ~40MB 模型一次加载，离线可用 |
+| **端侧智能** | 全部走云端 API | **Transformers.js**：浏览器本地跑中文语义向量模型（bge-small-zh，量化 ONNX 24MB） | `/edge-ai` 首次约 27MB（同源代理下载），之后走浏览器缓存；实测第二次 0 字节下载 |
 | **UI 工程化** | 手写 Tailwind 原子类 | **Tailwind v4** + Radix Slot / CVA 组件基元 + **纯 CSS 动画**（零动画库） | `components/ui/button.tsx`；`StatsGrid.tsx` 用 `.stat-card` keyframes，并尊重 `prefers-reduced-motion` |
 | **状态管理** | 散落在各页面 useState | **Zustand**（对话/案件）+ **TanStack Query**（API 缓存） | `lib/store.ts` + `lib/providers.tsx` 统一注入 |
 | **3D 可视化** | 仅二维界面 | **Three.js + React Three Fiber**：法槌 3D 场景 | `/3d-demo` 页独立 bundle，首屏不加载 |

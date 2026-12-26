@@ -95,7 +95,7 @@
 | 审合同 | `/review/` | 能上传合同照片（调 Qwen-VL） |
 | 赔偿计算器 | `/worker/calculator/` | 能算金额（走 `calc_compensation`） |
 | 三结论对照 | `/compare/` | 三种解除理由金额实时翻转 |
-| 端侧 AI | `/edge-ai/` | 浏览器本地跑分类模型（首次下载 40MB） |
+| 端侧 AI | `/edge-ai/` | 浏览器本地跑中文语义向量模型（首次约 27MB，经 `/api/model-proxy` 同源下载，之后走浏览器缓存） |
 
 **关键**：问答、审查、计算器三处都要返回真实数据，不是 mock。
 

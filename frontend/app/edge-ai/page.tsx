@@ -173,7 +173,7 @@ export default function EdgeAIPage() {
         <ul className="list-disc list-inside space-y-1 text-blue-900">
           <li>隐私不出浏览器（劳动者的工资/工龄不离开本机）</li>
           <li>零 API 费用：模型一次性下载后缓存在浏览器，之后离线可用</li>
-          <li>方法如实说明：多语语义向量 + 4 类原型句相似度归类，<strong>不是</strong>法律领域微调分类器</li>
+          <li>方法如实说明：中文语义向量 + 4 类原型句相似度归类，<strong>不是</strong>法律领域微调分类器</li>
         </ul>
       </div>
 
