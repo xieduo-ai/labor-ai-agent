@@ -47,9 +47,13 @@ def main():
         "chapter": "第七章",
         "score": None,
     }]
+    # qa.answer 入口会先跑 config.sanity_check()：用例自带假密钥，避免像 CI 那样
+    # 把密钥清空时直接抛「缺少配置」；chat 与检索都已 mock，不会真的发请求。
     with (
         patch.object(qa, "search_multi", return_value=(degraded_hits, SimpleNamespace(intents=["工资"]))),
         patch.object(qa, "chat") as mocked,
+        patch.object(qa.config, "LLM_API_KEY", "test-key"),
+        patch.object(qa.config, "EMBED_API_KEY", "test-key"),
     ):
         result = qa.answer("降级时会不会崩溃")
         assert result["insufficient"] is True
