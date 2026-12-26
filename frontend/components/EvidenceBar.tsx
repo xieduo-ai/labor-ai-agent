@@ -32,6 +32,8 @@ export interface EvidenceBarProps {
   durationMs?: number | null;
   /** 输出安全闸改写处数 */
   guardHits?: number | null;
+  /** 多路径结论一致度；采样不足时传 null，不渲染这一项 */
+  uncertainty?: { agreement: number; paths: number; decision?: string } | null;
   /** 降级标记：true 时显示降级说明（如「视觉通道降级」「检索降级」） */
   degraded?: boolean | null;
   degradedLabel?: string;
@@ -58,6 +60,7 @@ export function EvidenceBar({
   tools,
   durationMs,
   guardHits,
+  uncertainty,
   degraded,
   degradedLabel,
   extra,
@@ -117,7 +120,30 @@ export function EvidenceBar({
       label: "安全闸改写",
       value: `${guardHits} 处`,
       tone: guardHits > 0 ? "warn" : "muted",
-      title: "绝对化承诺 / 越界意见 / 无出处金额被改写的处数",
+      title: "绝对化承诺 / 越界意见 / 已废止法规 / 提示词泄露被改写的处数",
+    });
+  }
+
+  // 一致度：只有真实采样结果才渲染（agreement 为 null / 路数不足时不显示）
+  if (
+    uncertainty &&
+    uncertainty.paths > 1 &&
+    typeof uncertainty.agreement === "number" &&
+    Number.isFinite(uncertainty.agreement)
+  ) {
+    const pct = Math.round(Math.min(1, Math.max(0, uncertainty.agreement)) * 100);
+    const warn = uncertainty.decision === "caution" || uncertainty.decision === "refuse";
+    items.push({
+      key: "consistency",
+      label: "结论一致度",
+      value: `${pct}% · ${uncertainty.paths}路`,
+      tone: warn ? "warn" : "ok",
+      title:
+        uncertainty.decision === "refuse"
+          ? "多路采样的结论分歧过大，本次未给出确定结论"
+          : warn
+            ? "多路采样的结论要点分歧较大，正文已标注建议线下核实"
+            : "多路独立采样的结论要点基本一致",
     });
   }
 

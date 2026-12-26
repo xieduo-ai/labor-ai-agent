@@ -77,6 +77,24 @@ test("Agent 流式对话：时间线、逐字输出、引用核验、上下文�
             fact_blocks: 0,
             repaired: false,
             repair_reasons: [],
+            // 生成期约束审计：闭集工具 + 短语级抑制（等效实现）
+            generation_audit: {
+              mode: "closed_set_tool+phrase_suppress",
+              constraint: "equivalent",
+              allowed_articles: ["第八十七条"],
+              suppressed_articles: 0,
+              suppressed_amounts: 0,
+              posthoc_article_rewrites: 0,
+              posthoc_amount_rewrites: 0,
+            },
+            // 多路径一致度：EvidenceBar 应展示百分比与路数
+            uncertainty: {
+              agreement: 0.82,
+              paths: 3,
+              decision: "ok",
+              thresholds: { caution: 0.6, refuse: 0.15 },
+            },
+            clarify: null,
           },
         ],
       ]),
@@ -94,6 +112,9 @@ test("Agent 流式对话：时间线、逐字输出、引用核验、上下文�
   // 引用核验：所有条号都落在本次检索白名单内
   await expect(page.getByText(/引用核验/).first()).toBeVisible();
   await expect(page.getByText(/全部可核验/).first()).toBeVisible();
+  // 多路径一致度：来自 done.uncertainty，证据条显示百分比与路数
+  await expect(page.getByText(/结论一致度/).first()).toBeVisible();
+  await expect(page.getByText(/82% · 3路/).first()).toBeVisible();
   // Zustand 持久化的对话上下文计数（本轮结束后应为 1 轮）
   await expect(page.getByText(/已保留 1 轮上下文/).first()).toBeVisible();
 });

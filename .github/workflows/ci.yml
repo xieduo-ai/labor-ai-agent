@@ -83,18 +83,26 @@ jobs:
           python eval/test_cases_api.py
           python eval/test_documents.py
           python eval/test_documents_export.py
+          python eval/test_document_flow.py
           python eval/test_legal_rank.py
           python eval/test_retrieval_fallback.py
           python eval/test_source_priority.py
           python eval/test_strategy.py
           python eval/test_seed_demo.py
+          python eval/test_generation_constraints.py
+          python eval/test_uncertainty.py
+          python eval/test_fact_clarify.py
 
       # 以下用例依赖真实模型或外网，CI 里跳过（需要 Key，且结果不适合做合并门禁）：
-      #   eval/agent_loop_eval.py      多轮 Agent 工具循环，需 LLM_API_KEY
-      #   eval/test_probation_rules.py 含 test_e2e，需 LLM_API_KEY
-      #   eval/run_eval.py             检索与问答评测，需 EMBED_API_KEY + LLM_API_KEY
-      #   eval/run_red_team.py         红队集跑真实链路，需 LLM_API_KEY
-      #   eval/judicial_eval.py       类案评测，需 EMBED_API_KEY
-      #   eval/multi_intent_eval.py   多意图评测，需 LLM_API_KEY
+      #   eval/agent_loop_eval.py             多轮 Agent 工具循环，需 LLM_API_KEY
+      #   eval/test_probation_rules.py        含 test_e2e，需 LLM_API_KEY
+      #   eval/run_eval.py                    检索与问答评测，需 EMBED_API_KEY + LLM_API_KEY
+      #   eval/run_red_team.py                红队集跑真实链路，需 LLM_API_KEY
+      #   eval/generation_constraint_eval.py  生成期约束前后对比，需两个 Key
+      #   eval/uncertainty_calibration.py     多路径一致度校准，需两个 Key
+      #   eval/qa_path_eval.py               快问答路径前后对比（n=73），需两个 Key
+      #   eval/clarify_eval.py                纯离线（已由 test_fact_clarify.py 覆盖）
+      #   eval/judicial_eval.py               类案评测，需 EMBED_API_KEY
+      #   eval/multi_intent_eval.py           多意图评测，需 LLM_API_KEY
       # E2E（frontend/e2e）也未放进 CI：playwright.config.ts 复用本机 Chrome
       # （channel: "chrome"），CI 镜像里没有，本地 npm run test:e2e 覆盖。

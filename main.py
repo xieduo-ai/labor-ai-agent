@@ -98,6 +98,13 @@ class QAResponse(BaseModel):
     notice: str = ""
     # 类案（独立索引检索，见 src/case_index.py）：标题/要旨/来源等级/可回溯 URL
     cases: list[dict] = []
+    # 引用核验与安全闸审计：字段名与 /api/agent/stream 的 done 事件一致，
+    # 前端（EvidenceBar）读同一套字段即可，不需要为快问答单独写一套渲染。
+    # generation_audit 会如实标注 suppression="none"（非流式没有生成期抑制）。
+    citation_audit: dict | None = None
+    unverified_articles: list[str] = []
+    guard_audit: dict | None = None
+    generation_audit: dict | None = None
 
 
 class ReviewTextRequest(BaseModel):
@@ -201,6 +208,10 @@ def qa(req: QARequest):
                  for h in result["sources"]],
         in_domain=True,
         cases=cases,
+        citation_audit=result.get("citation_audit"),
+        unverified_articles=result.get("unverified_articles") or [],
+        guard_audit=result.get("guard_audit"),
+        generation_audit=result.get("generation_audit"),
     )
 
 

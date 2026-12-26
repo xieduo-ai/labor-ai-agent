@@ -12,6 +12,7 @@ import {
   type FactAudit,
   type GuardAudit,
   type PlanAudit,
+  type UncertaintyAudit,
 } from "@/lib/api";
 import { ReplayPanel } from "@/components/ReplayPanel";
 import { AgentPlan } from "@/components/AgentPlan";
@@ -85,6 +86,8 @@ export default function AgentPage() {
   const [laws, setLaws] = useState<RelatedLaw[]>([]);
   const [citationAudit, setCitationAudit] = useState<CitationAudit | null>(null);
   const [guardAudit, setGuardAudit] = useState<GuardAudit | null>(null);
+  // 多路径结论一致度：只来自后端 uncertainty 事件/ done 字段，缺失时不渲染
+  const [uncertainty, setUncertainty] = useState<UncertaintyAudit | null>(null);
   // 回答里被标注为「相关条文（未核验）」的条号（本次检索白名单外），证据条上计数
   const [unverifiedArticles, setUnverifiedArticles] = useState<string[]>([]);
   // 证据条用的耗时：从请求发出到 done 事件到达，由前端计时（后端 done 不带耗时字段）
@@ -170,7 +173,10 @@ export default function AgentPage() {
     setFactAudit(null);
     setFactBlocks(0);
     setRepairReasons([]);
+    setGuardAudit(null);
+    setUnverifiedArticles([]);
     setDomain(null);
+    setUncertainty(null);
     setLastQuestion(msg);
     setInput("");
     setProcessOpen(false);
@@ -199,6 +205,12 @@ export default function AgentPage() {
         );
         if (data.in_domain === false) {
           setDomain({ in_domain: false, topic: data.topic ?? "", notice: data.notice ?? "" });
+        } else {
+          // 快问答与深分析共用同一套引用核验字段（后端 src/citation.py），
+          // 证据条照常显示「已核验 X/Y」与「未核验 N 条」。
+          setCitationAudit(data.citation_audit ?? null);
+          setUnverifiedArticles(data.unverified_articles ?? []);
+          setGuardAudit(data.guard_audit ?? null);
         }
         const { appendTurn } = useAgentStore.getState();
         appendTurn({ role: "user", content: msg });
@@ -269,12 +281,16 @@ export default function AgentPage() {
           case "repair":
             setRepairReasons(ev.reasons);
             break;
+          case "uncertainty":
+            setUncertainty(ev);
+            break;
           case "done":
             setRounds(ev.rounds);
             setCitationAudit(ev.citation_audit ?? null);
             setPlanAudit(ev.plan_audit ?? null);
             setGuardAudit(ev.guard_audit ?? null);
             setUnverifiedArticles(ev.unverified_articles ?? []);
+            setUncertainty(ev.uncertainty ?? null);
             if (ev.fact_audit) setFactAudit(ev.fact_audit);
             setFactBlocks(ev.fact_blocks ?? 0);
             if (startedAtRef.current) setElapsedMs(Date.now() - startedAtRef.current);
@@ -305,6 +321,7 @@ export default function AgentPage() {
     setExpanded(null); setPlan(null); setLaws([]); setCitationAudit(null); setLastQuestion("");
     setPlanAudit(null); setFactAudit(null); setFactBlocks(0); setRepairReasons([]);
     setGuardAudit(null);
+    setUncertainty(null);
     setUnverifiedArticles([]);
     setDomain(null); setProcessOpen(false); setLoading(false);
   }, []);
@@ -590,6 +607,7 @@ export default function AgentPage() {
                     tools={{ used: completedCount, rounds: rounds || undefined }}
                     durationMs={!loading ? elapsedMs : null}
                     guardHits={guardAudit ? guardAudit.hits : null}
+                    uncertainty={!loading ? uncertainty : null}
                     extra={
                       unverifiedArticles.length > 0
                         ? [

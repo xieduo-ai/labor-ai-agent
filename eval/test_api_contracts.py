@@ -219,13 +219,14 @@ def test_fuse_stream_empty() -> None:
 def test_qa_article_whitelist() -> None:
     """问答链路必须和 /api/agent 一样做条号闭集核验。
 
-    不起模型、不联网：把检索与生成都换成固定桩，只验证「白名单从检索命中来」
+    不起模型、不联网：把检索、闭集选择与生成都换成固定桩，只验证「白名单从检索命中来」
     「汉字与阿拉伯写法视为同一条」「白名单解析失败时不毁回答」这三件事确实接上了。
     """
     print("\n[10] /api/qa 条号闭集标注（离线桩）")
     import types
 
     from src import qa as qa_mod
+    from src.citation import whitelist_from_hits
 
     hits = [{
         "law_name": "中华人民共和国劳动合同法",
@@ -244,19 +245,26 @@ def test_qa_article_whitelist() -> None:
 
     def _run(fake_hits, fake_answer):
         saved_search, saved_chat = qa_mod.search_multi, qa_mod.chat
+        saved_select = qa_mod.select_citations
         saved_sanity = qa_mod.config.sanity_check
         qa_mod.search_multi = lambda q, top_k=6: (fake_hits, plan)
         qa_mod.chat = lambda messages: fake_answer
+        # 闭集选择是唯一会联网的一步，这里按「模型全选」放回完整白名单
+        qa_mod.select_citations = lambda messages, verified: (set(verified), {
+            "mode": "closed_set_tool", "constraint": "schema_enum",
+            "selected": sorted(verified), "rejected": [],
+        })
         qa_mod.config.sanity_check = lambda: None
         try:
             return qa_mod.answer("未签劳动合同可以主张二倍工资吗")
         finally:
             qa_mod.search_multi, qa_mod.chat = saved_search, saved_chat
+            qa_mod.select_citations = saved_select
             qa_mod.config.sanity_check = saved_sanity
 
     res = _run(hits, answer_with_fake_citation)
     rules = (res.get("guard_audit") or {}).get("rules") or {}
-    check("白名单取自检索命中", qa_mod.allowed_articles(hits) == {"第八十二条"}, str(qa_mod.allowed_articles(hits)))
+    check("白名单取自检索命中", whitelist_from_hits(hits) == {"第八十二条"}, str(whitelist_from_hits(hits)))
     check("命中条号（阿拉伯写法）保留原样", "第82条" in res["answer"], res["answer"][:60])
     check("白名单外条号仍被标注", "第八十九条" not in res["answer"] and "相关条文（未核验）" in res["answer"],
           res["answer"][-60:])
@@ -268,6 +276,126 @@ def test_qa_article_whitelist() -> None:
     bad_rules = (res_bad.get("guard_audit") or {}).get("rules") or {}
     check("白名单解析失败时不标注", res_bad["answer"] == answer_with_fake_citation, res_bad["answer"][:60])
     check("白名单解析失败有审计", bad_rules.get("白名单解析失败", 0) >= 1, str(bad_rules))
+
+
+def test_qa_agent_citation_parity() -> None:
+    """两条路的条号口径必须来自同一份实现（src/citation.py），差异只在抑制时机。
+
+    全程离线：检索 / 闭集选择 / 生成全部用桩，模型客户端换成一个「只认协议」的假对象，
+    验证：
+      1. 白名单提取在 hits 与工具 articles 两种输入下等价；
+      2. 逐条核验对汉字/阿拉伯条号归一后比较（不再把「第82条」误报未核验）；
+      3. 闭集工具选中集合外的条号被拒绝并回退完整白名单；没有白名单时不调用模型；
+      4. /api/qa 返回 citation_audit / unverified_articles / generation_audit，
+         且 generation_audit 如实写明 suppression="none"（非流式没有生成期抑制）；
+      5. 池外金额仍由 guard 兜底（金额只来自问题与条文原文）。
+    """
+    print("\n[12] 两个入口闭集口径一致（离线桩）")
+    import types
+
+    from src import qa as qa_mod
+    from src.citation import (
+        citation_audit,
+        select_citations,
+        whitelist_from_articles,
+        whitelist_from_hits,
+        whitelist_message,
+    )
+
+    # 1) 两种白名单来源等价
+    hits = [{"article_no": "第八十二条"}, {"article_no": "第四十七条"}]
+    articles = [{"law": "劳动合同法", "article": "第八十二条"},
+                {"law": "劳动合同法", "article": "第四十七条"}]
+    check("hits 与工具 articles 白名单一致",
+          whitelist_from_hits(hits) == whitelist_from_articles(articles),
+          f"{sorted(whitelist_from_hits(hits))}")
+
+    # 2) 汉字 / 阿拉伯写法归一后再比较
+    audit = citation_audit("依据《劳动合同法》第82条、第四十七条，另见第九十九条。",
+                           {"第八十二条", "第四十七条"})
+    check("归一后不误报", audit["unverified"] == ["第九十九条"], str(audit["unverified"]))
+    check("核验计数正确", audit["total"] == 3 and audit["verified"] == 2, str(audit))
+
+    # 3) 闭集选择的三种边界：空白名单不调模型、enum 外取值被挡、选中可用
+    class _NoCall:
+        def __getattr__(self, name):
+            raise AssertionError(f"没有白名单时不应调用模型：{name}")
+
+    sel_empty, audit_empty = select_citations([], [], client=_NoCall())
+    check("空白名单不调模型且返回空集", sel_empty == set() and audit_empty["mode"] == "no_whitelist",
+          str(audit_empty))
+
+    class _FakeCompletions:
+        def __init__(self, args: str, expect_enum: set[str]):
+            self.args = args
+            self.expect_enum = expect_enum
+
+        def create(self, **kwargs):
+            enum = kwargs["tools"][0]["function"]["parameters"]["properties"]["articles"]["items"]["enum"]
+            assert kwargs["tool_choice"]["function"]["name"] == "select_citations", kwargs["tool_choice"]
+            assert set(enum) == self.expect_enum, enum
+            tc = types.SimpleNamespace(function=types.SimpleNamespace(arguments=self.args))
+            msg = types.SimpleNamespace(tool_calls=[tc])
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)])
+
+    class _FakeClient:
+        def __init__(self, args: str, expect_enum: set[str]):
+            self.chat = types.SimpleNamespace(completions=_FakeCompletions(args, expect_enum))
+
+    picked, picked_audit = select_citations(
+        [], {"第八十二条", "第四十七条"},
+        client=_FakeClient('{"articles": ["第八十二条", "第九十九条"]}', {"第八十二条", "第四十七条"}),
+    )
+    check("只保留 enum 内选择", picked == {"第八十二条"}, str(picked))
+    check("enum 外取值被记录", picked_audit["rejected"] == ["第九十九条"], str(picked_audit))
+
+    fallback, fallback_audit = select_citations(
+        [], {"第八十二条"}, client=_FakeClient('{"articles": ["第九十九条"]}', {"第八十二条"})
+    )
+    check("全部越界时回退完整白名单",
+          fallback == {"第八十二条"} and fallback_audit["mode"] == "fallback_all_verified",
+          str(fallback_audit))
+
+    note = whitelist_message({"第八十二条"}, {"第八十二条"})
+    check("白名单话术含条号与选择", "第八十二条" in note["content"] and "select_citations" in note["content"])
+
+    # 4) /api/qa 响应字段与流式 done 同名，且如实标注无生成期抑制
+    plan = types.SimpleNamespace(intents=["二倍工资"])
+    fake_hits = [{
+        "law_name": "中华人民共和国劳动合同法", "chapter": "第四章", "article_no": "第八十二条",
+        "text": "用人单位自用工之日起超过一个月未订立书面劳动合同的，应当每月支付二倍的工资。",
+        "score": 0.97,
+    }]
+    saved = (qa_mod.search_multi, qa_mod.chat, qa_mod.select_citations, qa_mod.config.sanity_check)
+    qa_mod.search_multi = lambda q, top_k=6: (fake_hits, plan)
+    # 池外金额（90000）必须被兜底改写；池内金额（问题里的 8000）保留
+    qa_mod.chat = lambda messages: "依据第八十二条、第九十九条，你可以主张 8000 元和 90000 元赔偿。"
+    qa_mod.select_citations = lambda messages, verified: ({"第八十二条"}, {
+        "mode": "closed_set_tool", "constraint": "schema_enum",
+        "selected": ["第八十二条"], "rejected": [],
+    })
+    qa_mod.config.sanity_check = lambda: None
+    try:
+        res = qa_mod.answer("月薪8000，未签合同能主张二倍工资吗")
+    finally:
+        qa_mod.search_multi, qa_mod.chat, qa_mod.select_citations, qa_mod.config.sanity_check = saved
+
+    gen = res.get("generation_audit") or {}
+    audit = res.get("citation_audit") or {}
+    # 与流式 done 同口径：citation_audit 核验的是**最终**回答（兜底后），
+    # 已被改写的条号记在 unverified_articles 里，两者不重复。
+    check("citation_audit 核验最终回答", audit.get("total") == 1 and audit.get("verified") == 1
+          and audit.get("unverified") == [], str(audit))
+    check("下发 unverified_articles", res.get("unverified_articles") == ["第九十九条"],
+          str(res.get("unverified_articles")))
+    check("generation_audit 标注非流式", gen.get("suppression") == "none" and gen.get("streaming") is False,
+          str(gen))
+    check("闭集选择审计透传", gen.get("citation_selection", {}).get("mode") == "closed_set_tool",
+          str(gen.get("citation_selection")))
+    check("事后改写计数如实", gen.get("posthoc_article_rewrites") == 1
+          and gen.get("posthoc_amount_rewrites") == 1, str(gen))
+    check("池外金额已兜底", "90000" not in res["answer"] and "（金额待核算）" in res["answer"],
+          res["answer"][-40:])
 
 
 def test_law_status_aliases() -> None:
@@ -308,6 +436,7 @@ def main_run() -> int:
     test_fuse_resolve()
     test_fuse_stream_empty()
     test_qa_article_whitelist()
+    test_qa_agent_citation_parity()
     test_law_status_aliases()
     print(f"\n结果：通过 {PASS} 项，失败 {FAIL} 项")
     return 1 if FAIL else 0

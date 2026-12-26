@@ -68,6 +68,28 @@ USE_LEGAL_RANK = os.getenv("USE_LEGAL_RANK", "0") == "1"
 USE_SOURCE_DEDUPE = os.getenv("USE_SOURCE_DEDUPE", "0") == "1"
 DEDUPE_SIM = float(os.getenv("DEDUPE_SIM", "0.75"))
 
+# ---- 生成期引用约束（见 src/constraint.py）----
+# 真实约束：把本次检索命中的条号做成 tools 参数的 enum，强制模型先调
+# select_citations 从闭集里选，再按选中集合生成正文（协议层约束）。
+# 等效实现：正文是自由文本，端点无法做解码期 mask，所以流式阶段再做短语级
+# 抑制（有界前瞻，不做全文事后替换），代码与文档都如实标注这一点。
+USE_CITATION_TOOL = os.getenv("USE_CITATION_TOOL", "1") == "1"
+
+# ---- 多路径一致性（见 src/uncertainty.py）----
+# 同一问题用略高温度采样 N 路结论要点，按要点集合一致度决定是否降级。
+# 一致度 < CAUTION：回答末尾标注「建议线下核实」；< REFUSE：直接拒答。
+# 阈值经现有题集（73 条）校准：拒答阈值 0.34 -> 0.15 后，误拒答率 16.4% -> 6.6%，
+# 拒答准确率 83.6% -> 93.4%，ECE 不变（0.232）；0.15~0.60 之间统一走「建议线下核实」提示。
+USE_UNCERTAINTY = os.getenv("USE_UNCERTAINTY", "1") == "1"
+UNCERTAINTY_PATHS = int(os.getenv("UNCERTAINTY_PATHS", "3"))
+UNCERTAINTY_TEMP = float(os.getenv("UNCERTAINTY_TEMP", "0.7"))
+UNCERTAINTY_CAUTION = float(os.getenv("UNCERTAINTY_CAUTION", "0.6"))
+UNCERTAINTY_REFUSE = float(os.getenv("UNCERTAINTY_REFUSE", "0.15"))
+
+# ---- 缺槽位主动追问（见 src/fact_slots.next_clarify）----
+# 追问轮次上限：超过后不再追问，回到「列出待补充项」的原有行为，避免死循环。
+CLARIFY_MAX_ROUNDS = int(os.getenv("CLARIFY_MAX_ROUNDS", "2"))
+
 
 def sanity_check() -> None:
     """启动时自检，报错比跑到一半失败好。"""

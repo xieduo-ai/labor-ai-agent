@@ -49,6 +49,15 @@ export interface QAResponse {
   notice?: string;
   /** 类案命中（独立索引，见 src/case_index.py） */
   cases?: SearchVizCase[];
+  /**
+   * 引用核验与安全闸审计：字段名与 /api/agent/stream 的 done 事件一致，
+   * 快问答也走同一套闭集条号选择与兜底标注（见 src/citation.py）。
+   * generation_audit.suppression 会如实标注 "none"（非流式没有生成期抑制）。
+   */
+  citation_audit?: CitationAudit | null;
+  unverified_articles?: string[];
+  guard_audit?: GuardAudit | null;
+  generation_audit?: GenerationAudit | null;
 }
 
 export interface LegalBasis {
@@ -215,6 +224,10 @@ export type AgentStreamEvent =
   | { event: "token"; text: string }
   // 输出前的计划核对发现硬缺口，后端已补跑一轮工具（最多一次）
   | { event: "repair"; reasons: string[] }
+  // 缺关键事实时的主动追问（后端短路，不进工具循环）；question 同时以 token 流式输出
+  | ({ event: "clarify" } & ClarifyInfo)
+  // 多路径结论一致度：在最终回答前推送，低于阈值时后端会降级或拒答
+  | ({ event: "uncertainty" } & UncertaintyAudit)
   | {
       event: "done";
       tools_used: string[];
@@ -231,10 +244,57 @@ export type AgentStreamEvent =
       repair_reasons?: string[];
       /** 输出安全闸命中记录：绝对化承诺/越界意见已在服务端被改写 */
       guard_audit?: GuardAudit;
-      /** 回答里被就地标注为「相关条文（未核验）」的条号（本次检索白名单外） */
+      /** 回答里被生成期抑制的白名单外条号（本次检索/选择集合外） */
       unverified_articles?: string[];
+      /** 生成期约束审计：闭集选择 + 短语级抑制（等效实现，非解码期 mask） */
+      generation_audit?: GenerationAudit | null;
+      /** 多路径一致度；缺失（采样不足）时为 null，前端不渲染这一项 */
+      uncertainty?: UncertaintyAudit | null;
+      /** 本次是否为追问短路 */
+      clarify?: ClarifyInfo | null;
     }
   | { event: "error"; message: string };
+
+/** 生成期约束审计（src/constraint.py + api/agent.py） */
+export interface GenerationAudit {
+  /** closed_set_tool+phrase_suppress = 闭集工具 + 短语级抑制 */
+  mode: string;
+  /** equivalent = 等效实现，不是真 constrained decoding */
+  constraint: "equivalent" | "none" | string;
+  citation_selection?: {
+    mode: string;
+    constraint?: string;
+    selected: string[];
+    rejected?: string[];
+    error?: string;
+  };
+  allowed_articles: string[];
+  suppressed_articles: number;
+  suppressed_amounts: number;
+  posthoc_article_rewrites: number;
+  posthoc_amount_rewrites: number;
+}
+
+/** 多路径一致度（src/uncertainty.py） */
+export interface UncertaintyAudit {
+  /** 结论要点两两 Jaccard 均值（0~1） */
+  agreement: number;
+  paths: number;
+  /** ok=正常；caution=回答末尾标注建议线下核实；refuse=未给确定结论 */
+  decision: "ok" | "caution" | "refuse" | string;
+  thresholds: { caution: number; refuse: number };
+  pairwise?: number[];
+  points?: string[];
+}
+
+/** 缺槽位追问信息（src/fact_slots.next_clarify） */
+export interface ClarifyInfo {
+  slot: string;
+  label: string;
+  question: string;
+  rounds_used: number;
+  budget: number;
+}
 
 /** 输出安全闸（src/output_guard.py）的命中摘要 */
 export interface GuardAudit {

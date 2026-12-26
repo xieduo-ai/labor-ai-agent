@@ -13,18 +13,26 @@ SSE 事件（前端据此逐条渲染）：
             进入工具循环之前的领域前置判定结果（见 src/domain_guard.py）
   facts  -> {"slots": {...}, "known": [...], "missing": [...], "complete": bool, ...}
             领域内工具循环前推送；事实仅来自用户各轮原话，含来源轮次与继承标记
+  clarify -> {"slot", "label", "question", "rounds_used", "budget"}
+            缺关键槽位且用户在问金额时，先追问一个问题（不进工具循环）；
+            追问轮次有上限，历史里已问过的槽位不重复问（见 src/fact_slots.next_clarify）
   plan   -> {"goal": "...", "steps": [...]}   模型自主登记的执行计划（复杂任务第一步）
   step   -> {"kind": "tool_call"|"tool_result", "tool", "label", "detail", "args", "result"}
             计算参数未通过事实核验时，result.fact_check="blocked"，该次不计入 tools_used
   repair -> {"reasons": [...]}   输出前发现硬缺口，最多补跑一轮工具
+  uncertainty -> {"agreement", "paths", "decision", "thresholds", ...}
+            多路径结论要点一致度（3 路采样）；低于阈值时回答降级或直接拒答
   token  -> {"text": "..."}     最终回答逐字流
   done   -> {"tools_used": [...], "rounds": N, "citation_audit": {...},
              "plan_audit": {...}, "fact_audit": {...}, "fact_blocks": N,
              "repaired": bool, "repair_reasons": [...],
-             "guard_audit": {"hits": N, "rules": {...}, "details": [...]}}
+             "guard_audit": {...}, "generation_audit": {...},
+             "uncertainty": {...}|null, "clarify": {...}|null}
             citation_audit 把回答里每个条号与本次检索命中做比对，未命中的公开列出
             guard_audit 是输出安全闸（src/output_guard.py）的命中记录：绝对化承诺
             与越界法律意见在推给用户之前已被改写成限定表述，改了几处一并给出
+            generation_audit 记录生成期约束：闭集条号选择（真约束）+ 短语级抑制
+            （等效实现，不是解码期 mask，见 src/constraint.py 顶部说明）
   error  -> {"message": "..."}
 
 领域外的请求在 domain 事件之后直接短路：不进工具循环、不检索法条、
@@ -43,10 +51,18 @@ from pydantic import BaseModel
 from src.audit import log_run as _log_run
 from src.audit import recent as _recent_runs
 from src.audit import text_hash
-from src import law_status
+from src.citation import (
+    citation_audit,
+    select_citations,
+    unverified_articles,
+    whitelist_from_articles,
+    whitelist_message,
+)
+from src.constraint import StreamingConstraintFilter
 from src.fact_slots import (
     collect_fact_audit,
     fact_context,
+    next_clarify,
     validate_calc_args,
 )
 from src.llm import _llm
@@ -54,6 +70,13 @@ from src.output_guard import SentenceGuard, amounts_in
 from src.output_guard import audit as guard_audit_summary
 from src.tools import TOOL_LABELS, TOOL_SCHEMAS, call_tool
 from src.domain_guard import classify, out_of_domain_reply
+from src.uncertainty import (
+    agreement_of,
+    build_sampling_messages,
+    caution_notice,
+    decide,
+    refusal_reply,
+)
 
 import config
 
@@ -172,32 +195,6 @@ def _chunk(text: str, size: int = 24):
 
 _TIME_RE = re.compile(r"\d{4}\s*年(?:\s*\d{1,2}\s*月)?|\d{1,2}\s*月")
 _MONEY_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:万)?\s*元")
-_ARTICLE_RE = re.compile(r"第[一二三四五六七八九十百零〇两\d]+条")
-
-
-def _citation_audit(answer: str, whitelist: set[str]) -> dict:
-    """把回答里出现的每一个条号，与本次 search_law 实际返回的条号逐一比对。
-
-    为什么需要这层：提示词三令五申「只引用工具返回过的条文」，模型仍会在
-    表格「法律依据」列凭记忆补一个第四十六条。与其偷偷删掉，不如把核验结果
-    摊开给用户和评委看 —— 这正好是「结论敢被人查」的可量化证据。
-    """
-    cites = _ARTICLE_RE.findall(answer)
-    bad = list(dict.fromkeys(c for c in cites if c not in whitelist))
-    # 已废止法规：条号核验只能证明「没检索到」，证明不了「这部解释已失效」，
-    # 所以单独用确定性清单再查一遍（见 src/law_status.py）。
-    repealed = law_status.find_repealed(answer)
-    return {
-        "total": len(cites),
-        "verified": sum(1 for c in cites if c in whitelist),
-        "unverified": bad,
-        "whitelist": sorted(whitelist),
-        "repealed": [
-            {"name": r["name"], "doc_no": r["doc_no"], "repealed_on": r["repealed_on"],
-             "replaced_by": r["replaced_by"], "source_url": r["source_url"]}
-            for r in repealed
-        ],
-    }
 
 
 def _fact_warnings(payload: dict, user_text: str) -> list[str]:
@@ -328,6 +325,48 @@ def _exec_tools(parsed: list[tuple], fact_audit: dict) -> list[dict]:
         return [f.result() for f in futures]
 
 
+def _sample_conclusions(question: str, articles: set[str], digests: list[str]) -> list[str]:
+    """多路径采样：同一问题用略高温度取 N 路结论要点（失败路径返回空串）。"""
+    n = max(1, config.UNCERTAINTY_PATHS)
+    msgs = build_sampling_messages(question, articles, digests)
+
+    def one(_: int) -> str:
+        try:
+            resp = _llm.chat.completions.create(
+                model=_model(),
+                messages=msgs,
+                temperature=config.UNCERTAINTY_TEMP,
+                max_tokens=220,
+            )
+            return resp.choices[0].message.content or ""
+        except Exception:  # noqa: BLE001  单路失败不阻塞主回答
+            return ""
+
+    with ThreadPoolExecutor(max_workers=min(3, n)) as pool:
+        futures = [pool.submit(one, i) for i in range(n)]
+        return [f.result() for f in futures]
+
+
+def _uncertainty_audit(question: str, articles: set[str], digests: list[str]) -> dict | None:
+    """算「结论一致度」；采样不足 2 路有效结果时返回 None（前端缺数据不渲染）。"""
+    if not config.USE_UNCERTAINTY:
+        return None
+    samples = _sample_conclusions(question, articles, digests)
+    info = agreement_of(samples)
+    if info.get("insufficient"):
+        return None
+    decision = decide(info["agreement"], config.UNCERTAINTY_CAUTION, config.UNCERTAINTY_REFUSE)
+    return {
+        **info,
+        "decision": decision,
+        "thresholds": {
+            "caution": config.UNCERTAINTY_CAUTION,
+            "refuse": config.UNCERTAINTY_REFUSE,
+        },
+        "samples": [s.strip()[:160] for s in samples if s.strip()],
+    }
+
+
 def _run_tool_round(messages, user_message, tools_used, verified_articles, state, fact_audit,
                     amount_pool: set[float], required_tool: str | None = None):
     """跑一轮「模型决策 + 执行工具」，yield SSE 事件。
@@ -405,11 +444,9 @@ def _run_tool_round(messages, user_message, tools_used, verified_articles, state
             state["fact_missing"].extend(result.get("missing_facts") or [])
 
         # 法条检索与用工关系工具都直接返回索引原文，统一纳入最终引用白名单。
+        # 白名单提取与 /api/qa 共用 src/citation.whitelist_from_articles，避免两套口径。
         if name in ("search_law", "assess_employment_relation") and "error" not in result:
-            for a in result.get("articles", []):
-                art = a.get("article", "")
-                if art:
-                    verified_articles.add(art)
+            verified_articles |= whitelist_from_articles(result.get("articles", []))
 
         # 文书类工具做一次事实校验：把模型自行补全的时间/金额标出来
         if name == "draft_arbitration_letter":
@@ -420,11 +457,14 @@ def _run_tool_round(messages, user_message, tools_used, verified_articles, state
         # 工具返回里的数字都算「有出处」，进金额池
         _collect_amounts(json.dumps(result, ensure_ascii=False), amount_pool)
 
+        digest = _summarize_result(name, result)
+        state.setdefault("digests", []).append(f"{TOOL_LABELS.get(name, name)}：{digest}")
+
         yield _sse("step", {
             "kind": "tool_result",
             "tool": name,
             "label": TOOL_LABELS.get(name, name),
-            "detail": _summarize_result(name, result),
+            "detail": digest,
             "result": result,
         })
 
@@ -622,6 +662,45 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
     messages = _build_messages(req)
     fact_audit = collect_fact_audit(req.history, req.message)
     yield _sse("facts", fact_audit)
+
+    # 缺关键槽位先追问（不硬算）：只问最关键的一个问题，轮次有上限，
+    # 已问过的槽位不重复问；信息齐全时 next_clarify 一定返回 None。
+    clarify = next_clarify(fact_audit, req.history, req.message)
+    if clarify:
+        yield _sse("clarify", clarify)
+        for piece in _chunk(clarify["question"]):
+            yield _sse("token", {"text": piece})
+        _log_run({
+            "message_hash": text_hash(req.message),
+            "message_len": len(req.message),
+            "in_domain": True,
+            "topic": verdict.topic,
+            "tools_used": [],
+            "rounds": 0,
+            "repaired": False,
+            "clarify_slot": clarify["slot"],
+            "clarify_round": clarify["rounds_used"] + 1,
+            "fact_missing": fact_audit.get("missing", []),
+            "duration_ms": int((time.time() - started) * 1000),
+        })
+        yield _sse("done", {
+            "tools_used": [],
+            "rounds": 0,
+            "citation_audit": None,
+            "in_domain": True,
+            "plan_audit": None,
+            "fact_audit": fact_audit,
+            "fact_blocks": 0,
+            "repaired": False,
+            "repair_reasons": [],
+            "guard_audit": None,
+            "unverified_articles": [],
+            "generation_audit": None,
+            "uncertainty": None,
+            "clarify": clarify,
+        })
+        return
+
     facts_prompt = fact_context(fact_audit)
     if facts_prompt:
         messages.append({"role": "system", "content": facts_prompt})
@@ -639,6 +718,7 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
         "fact_blocks": 0,
         "fact_conflicts": [],
         "fact_missing": [],
+        "digests": [],          # 工具结果摘要，供多路径采样做紧凑上下文
     }
     repaired = False
     repair_reasons: list[str] = []
@@ -683,20 +763,21 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             )
             plan_audit = _plan_audit(state["plan"], tools_used)
 
-        # 工具阶段已结束：把实际检索条号作为白名单显式注入。即使本次没有检索，
-        # 也必须下发空白名单，否则短补充轮可能凭记忆写出未核验条号。
-        allowed_articles = "、".join(sorted(verified_articles))
-        messages.append({
-            "role": "system",
-            "content": (
-                "【生成回答前的引用白名单】本次 search_law / assess_employment_relation 实际返回的条号只有：\n"
-                + (allowed_articles or "（空：本次未检索法条）")
-                + "\n回答里每一处「第X条」都必须出自这个列表；列表里没有的条号一律不许写。"
-                "若列表为空，不得引用任何具体条号，只说明规则或建议先检索。"
-                "表格「法律依据」列若需要填依据，只能填上述条号，或写「见上方（一）所述条文」。"
-                "写出白名单外的条号会被引擎标记为未核验。"
-            ),
-        })
+        # 工具阶段已结束：先让模型在「本次检索命中的条号」闭集里选择引用集合。
+        # 这是协议层约束（工具参数 enum + 强制 tool_choice），不是提示词请求；
+        # 实现与 /api/qa 共用 src/citation.select_citations，两条路只差抑制时机。
+        # 正文允许的 id 仍是**工具返回的完整闭集**（selected 是模型的引用计划，
+        # 不是收窄后的唯一许可，避免把已检索到的合法条号误抑制）。
+        _, selection_audit = select_citations(
+            messages, verified_articles, client=_llm, model=_model()
+        )
+        selected_articles = set(selection_audit.get("selected") or [])
+        allowed_articles = set(verified_articles)
+        # 只有真正走闭集工具选中时才告诉模型「优先引用」；回退到完整白名单时不写这句，
+        # 免得把「全部条号」说成模型的选择。
+        picked = selected_articles if selection_audit.get("mode") == "closed_set_tool" else set()
+        # 即使本次没有检索，也必须下发空白名单，否则短补充轮可能凭记忆写出未核验条号。
+        messages.append(whitelist_message(allowed_articles, picked))
 
         if fact_audit.get("missing_labels"):
             messages.append({
@@ -738,6 +819,63 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             ),
         })
 
+        # 多路径一致性：最终回答前采样 N 路结论要点。一致度过低直接拒答，
+        # 中等则保留回答但在末尾标注「建议线下核实」——不把不稳定的推断包装成确定结论。
+        # 只为「有实质内容」的问题采样（用过工具 / 有争议类型 / 较长提问），
+        # 问候与寒暄不额外消耗三次调用；缺数据时前端也不渲染一致度。
+        substantive = bool(tools_used) or bool(fact_audit.get("claims")) or len(req.message) >= 15
+        uncertainty = _uncertainty_audit(
+            req.message, allowed_articles or verified_articles, state["digests"]
+        ) if substantive else None
+        selection_only_audit = {
+            "mode": "closed_set_tool",
+            "constraint": "equivalent",
+            "citation_selection": selection_audit,
+            "allowed_articles": sorted(allowed_articles),
+            "selected_articles": sorted(selected_articles),
+            "suppressed_articles": 0,
+            "suppressed_amounts": 0,
+            "posthoc_article_rewrites": 0,
+            "posthoc_amount_rewrites": 0,
+        }
+        if uncertainty:
+            yield _sse("uncertainty", uncertainty)
+            if uncertainty["decision"] == "refuse":
+                reply = refusal_reply(
+                    uncertainty, config.UNCERTAINTY_CAUTION, config.UNCERTAINTY_REFUSE
+                )
+                for piece in _chunk(reply):
+                    yield _sse("token", {"text": piece})
+                _log_run({
+                    "message_hash": text_hash(req.message),
+                    "message_len": len(req.message),
+                    "in_domain": True,
+                    "tools_used": tools_used,
+                    "rounds": rounds,
+                    "repaired": repaired,
+                    "uncertainty_agreement": uncertainty["agreement"],
+                    "uncertainty_decision": "refuse",
+                    "citation_selected": selection_audit.get("selected", []),
+                    "duration_ms": int((time.time() - started) * 1000),
+                })
+                yield _sse("done", {
+                    "tools_used": tools_used,
+                    "rounds": rounds,
+                    "citation_audit": None,
+                    "in_domain": True,
+                    "plan_audit": plan_audit,
+                    "fact_audit": fact_audit,
+                    "fact_blocks": state["fact_blocks"],
+                    "repaired": repaired,
+                    "repair_reasons": repair_reasons,
+                    "guard_audit": None,
+                    "unverified_articles": [],
+                    "generation_audit": {**selection_only_audit, "refused_before_generation": True},
+                    "uncertainty": uncertainty,
+                    "clarify": None,
+                })
+                return
+
         # 最终回答：不带 tools，流式输出；温度归零，保证同一输入不漂移
         stream = _llm.chat.completions.create(
             model=_model(),
@@ -747,11 +885,20 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
         )
         answer_parts: list[str] = []
         flt = _TokenFilter()
-        # 输出安全闸：按句缓冲把「保证胜诉 / 一定能拿 N 万」改成限定表述，
-        # 不在句中切字（见 src/output_guard.py）。命中记录随 done 事件下发。
-        # allowed_amounts 让闸门顺手做金额出处校验：池外金额换成占位符。
-        # allowed_articles 让闸门做条号闭集校验：本次没检索到的条号就地标注。
-        guard = SentenceGuard(allowed_amounts=amount_pool, allowed_articles=verified_articles)
+        # 生成期约束：条号闭集与金额出处在这里做短语级抑制（有界前瞻），
+        # 用户端不会先看到白名单外条号/池外金额再被替换。
+        # 注意：这是等效实现，不是解码期 mask（原因见 src/constraint.py 顶部说明）。
+        constraint = StreamingConstraintFilter(allowed_articles, amount_pool)
+        # 输出安全闸仍按句缓冲处理绝对化承诺、越界意见、已废止法规与提示词泄露；
+        # 条号/金额不再交给它事后清洗（allowed_* 传 None），避免同一规则两处执行。
+        guard = SentenceGuard()
+
+        def _push(text: str):
+            """过生成期约束 + 句级安全闸，返回需要推给前端的文本。"""
+            if not text:
+                return ""
+            return guard.feed(constraint.feed(text))
+
         for chunk in stream:
             if not chunk.choices:
                 continue
@@ -759,31 +906,53 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             piece = getattr(delta, "content", None)
             if not piece:
                 continue
-            clean = flt.feed(piece)
-            if not clean:
-                continue
-            safe = guard.feed(clean)
+            safe = _push(flt.feed(piece))
             if safe:
                 answer_parts.append(safe)
                 yield _sse("token", {"text": safe})
         tail = flt.flush()
         if tail:
-            safe = guard.feed(tail)
+            safe = _push(tail)
             if safe:
                 answer_parts.append(safe)
                 yield _sse("token", {"text": safe})
-        rest = guard.flush()
+        rest = constraint.flush()
         if rest:
-            answer_parts.append(rest)
-            yield _sse("token", {"text": rest})
+            safe = guard.feed(rest)
+            if safe:
+                answer_parts.append(safe)
+                yield _sse("token", {"text": safe})
+        rest_guard = guard.flush()
+        if rest_guard:
+            answer_parts.append(rest_guard)
+            yield _sse("token", {"text": rest_guard})
+
+        # 一致度中等：保留回答，但在末尾如实标注，避免被读成确定结论。
+        if uncertainty and uncertainty["decision"] == "caution":
+            notice = caution_notice(uncertainty, config.UNCERTAINTY_CAUTION)
+            answer_parts.append(notice)
+            yield _sse("token", {"text": notice})
 
         if not "".join(answer_parts).strip():
             fallback = "本次未生成有效回答，请补充关键事实（月薪、工作年限、所在地区）后重试。"
             answer_parts.append(fallback)
             yield _sse("token", {"text": fallback})
 
-        audit = _citation_audit("".join(answer_parts), verified_articles)
+        audit = citation_audit("".join(answer_parts), allowed_articles)
         guard_audit = guard_audit_summary(guard.hits)
+        gen = constraint.summary()
+        generation_audit = {
+            **gen,
+            "mode": (
+                "closed_set_tool+phrase_suppress" if verified_articles else "phrase_suppress"
+            ),
+            "constraint": "equivalent",
+            "citation_selection": selection_audit,
+            "allowed_articles": sorted(allowed_articles),
+            "selected_articles": sorted(selected_articles),
+            "posthoc_article_rewrites": sum(1 for h in guard.hits if h["rule"] == "条号未核验"),
+            "posthoc_amount_rewrites": sum(1 for h in guard.hits if h["rule"] == "金额无出处"),
+        }
         _log_run({
             "message_hash": text_hash(req.message),
             "message_len": len(req.message),
@@ -801,6 +970,15 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             "fact_blocks": state["fact_blocks"],
             "citation_total": audit.get("total", 0),
             "citation_unverified": audit.get("unverified", []),
+            "citation_selected": selection_audit.get("selected", []),
+            "generation_suppressed_articles": generation_audit["suppressed_articles"],
+            "generation_suppressed_amounts": generation_audit["suppressed_amounts"],
+            "posthoc_rewrites": (
+                generation_audit["posthoc_article_rewrites"]
+                + generation_audit["posthoc_amount_rewrites"]
+            ),
+            "uncertainty_agreement": (uncertainty or {}).get("agreement"),
+            "uncertainty_decision": (uncertainty or {}).get("decision"),
             "guard_hits": guard_audit.get("hits", 0),
             "guard_rules": guard_audit.get("rules", {}),
             "duration_ms": int((time.time() - started) * 1000),
@@ -816,10 +994,11 @@ def run_agent_stream(req: AgentRequest) -> Iterator[str]:
             "repaired": repaired,
             "repair_reasons": repair_reasons,
             "guard_audit": guard_audit,
-            # 回答里被就地标注为「未核验」的条号：白名单外的条号（见 output_guard）
-            "unverified_articles": [
-                h["before"] for h in guard.hits if h["rule"] == "条号未核验"
-            ],
+            # 回答里被生成期抑制的白名单外条号（见 src/constraint.py）
+            "unverified_articles": unverified_articles(constraint.hits),
+            "generation_audit": generation_audit,
+            "uncertainty": uncertainty,
+            "clarify": None,
         })
 
     except Exception as e:  # noqa: BLE001
@@ -865,6 +1044,9 @@ def run_agent(req: AgentRequest) -> dict:
     plan_audit: dict = {}
     fact_audit: dict = {}
     guard_audit: dict = {}
+    generation_audit: dict = {}
+    uncertainty: dict | None = None
+    clarify: dict | None = None
     tool_results: list[dict] = []
     fact_blocks = 0
     repaired = False
@@ -909,6 +1091,9 @@ def run_agent(req: AgentRequest) -> dict:
             plan_audit = data.get("plan_audit") or {}
             fact_audit = data.get("fact_audit") or fact_audit
             guard_audit = data.get("guard_audit") or {}
+            generation_audit = data.get("generation_audit") or {}
+            uncertainty = data.get("uncertainty") or None
+            clarify = data.get("clarify") or None
             fact_blocks = int(data.get("fact_blocks") or 0)
             repaired = bool(data.get("repaired"))
             rounds = int(data.get("rounds") or 0)
@@ -924,6 +1109,9 @@ def run_agent(req: AgentRequest) -> dict:
         "fact_audit": fact_audit,
         "fact_blocks": fact_blocks,
         "guard_audit": guard_audit,
+        "generation_audit": generation_audit,
+        "uncertainty": uncertainty,
+        "clarify": clarify,
         "tool_results": tool_results,
         "repaired": repaired,
         "repair_reasons": repair_reasons,

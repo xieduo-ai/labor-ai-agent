@@ -336,6 +336,171 @@ def collect_fact_audit(history: list[dict], message: str) -> dict:
     }
 
 
+# ---------- 缺槽位主动追问 ----------
+# 只在「要算金额、但关键事实没有用户原话」时启用：先问最关键的一个问题，
+# 有轮次上限，历史里已经问过的槽位不再重复问。信息齐全时绝不追问。
+CLARIFY_QUESTIONS = {
+    "monthly_wage": "为了按法定口径核算，请先告诉我：解除（或离职）前 12 个月的平均月工资大约是多少？（税前，写个约数即可）",
+    "work_years": "请补充你在本单位的工作年限（例如「2 年 3 个月」），它直接决定补偿月数。",
+    "unsigned_months": "请补充未签书面劳动合同的时间：从入职第 2 个月起算，一共几个月？",
+    "leave_days": "请补充未休年假的天数（或对应的年度），年假折算要按日工资计算。",
+    "overtime_hours": "请补充加班小时数：工作日延时、休息日、法定节假日分别多少小时？",
+    "injury_grade": "请补充工伤伤残等级（例如「十级」），不同等级对应不同补助标准。",
+    "local_avg_wage": "请补充用人单位所在地的社平工资（用于判断三倍封顶），不知道可以说明。",
+    "start_date": "请补充入职日期（年月即可），用于核对工龄与二倍工资起算点。",
+    "separation_date": "请补充解除/离职日期（年月即可），用于核对仲裁时效。",
+}
+CLAIM_TYPE_QUESTION = (
+    "公司是以什么方式与你解除的？（协商一致、公司单方辞退、经济性裁员、"
+    "试用期不合格，还是你主动离职？）解除方式不同，计算口径也不同。"
+)
+CLAIM_TYPE_LABEL = "解除方式"
+
+# 追问优先级：先问最影响金额、且用户一句话就能答的槽位。
+_CLARIFY_PRIORITY = (
+    "monthly_wage", "work_years", "overtime_hours", "unsigned_months",
+    "leave_days", "injury_grade", "separation_date", "start_date", "local_avg_wage",
+)
+
+
+def _clarify_slots(history: list[dict]) -> tuple[set[str], int]:
+    """从历史里的助手消息还原「已经问过哪些槽位、问了几轮」。
+
+    只认本模块自己的标准问法：助手回答里出现某个槽位的标准问题原文，
+    就算问过该槽位。这样不依赖任何隐藏标记，也不怕用户改口。
+    """
+    asked: set[str] = set()
+    rounds = 0
+    for h in history or []:
+        if h.get("role") != "assistant":
+            continue
+        content = str(h.get("content") or "")
+        if not content:
+            continue
+        hit = False
+        for key, question in CLARIFY_QUESTIONS.items():
+            if question in content:
+                asked.add(key)
+                hit = True
+        if CLAIM_TYPE_QUESTION in content:
+            asked.add("claim_type")
+            hit = True
+        if hit:
+            rounds += 1
+    return asked, rounds
+
+
+def _wants_document(message: str) -> bool:
+    """用户明确要文书时，优先出草稿（缺失项写「待补充」），不先追问。"""
+    return bool(re.search(r"仲裁申请|申请书|起草|文书|催告函|通知书|答辩", message or ""))
+
+
+# 只有在用户确实要「算钱」时才追问；问「最多能加多少小时」「合法吗」这类
+# 规则题不该被追问月薪（否则就是误追问）。
+_AMOUNT_INTENT = re.compile(
+    r"赔多少|补偿多少|赔偿多少|能拿多少|拿到 ?钱|赔 ?钱|多少钱|金额|怎么算|如何计算|"
+    r"几个月|多少个月|多少年|月数|要回多少|主张多少|算一下|算算"
+)
+# 程序/规则类问题（时效、条件、合法性、标准）优先讲规则，不先追问个人金额。
+_RULE_ONLY = re.compile(
+    r"时效|期限|多久|多长时间|合法吗|违法吗|有效吗|什么标准|按什么标准|条件|流程|程序"
+)
+_PERSONAL_AMOUNT = re.compile(r"赔多少|多少钱|金额|拿到 ?钱|主张多少|能拿多少")
+
+
+def _asks_amount(message: str) -> bool:
+    t = message or ""
+    if _RULE_ONLY.search(t) and not _PERSONAL_AMOUNT.search(t):
+        return False
+    return bool(_AMOUNT_INTENT.search(t))
+
+
+def _ambiguous_termination(message: str) -> bool:
+    """识别「被辞退但没说解除方式，又在问金额」的情形。"""
+    t = message or ""
+    return bool(
+        re.search(r"辞退|解除|开除|解雇|裁员|终止劳动合同", t)
+        and re.search(r"多少|赔|补偿|赔偿|金额|能拿|要回|主张", t)
+    )
+
+
+def next_clarify(audit: dict, history: list[dict], message: str,
+                 max_rounds: int | None = None, *,
+                 require_amount_intent: bool = True) -> dict | None:
+    """缺关键槽位时返回一条「最该问的问题」；不需要追问时返回 None。
+
+    触发条件（全部满足）：
+      1. 本次争议需要计算金额，且存在缺口；
+      2. 用户本轮确实在问「算多少钱」（或正在上一轮追问的补充流程里）；
+      3. 用户没有明确要求先出文书；
+      4. 已有追问轮次未达上限；
+      5. 该槽位在历史里没有问过（不重复问）。
+    信息齐全（missing 为空）时永远返回 None，保证「误追问率」为 0。
+
+    `require_amount_intent=False` 供文书生成前的事实核对使用：那一场景不看
+    用户是否在问钱、也不看是否要文书，只看事实缺口；问法仍是本模块的同一份
+    标准问题，不另写一套。
+    """
+    if max_rounds is None:
+        try:
+            import config
+            max_rounds = config.CLARIFY_MAX_ROUNDS
+        except Exception:  # noqa: BLE001  配置不可用时退回保守上限
+            max_rounds = 2
+
+    message = message or ""
+    asked, rounds = _clarify_slots(history)
+    # 文书意图看最近两轮用户话：用户说过「帮我起草申请书」后，后续补充信息
+    # 也不该再被追问，直接把缺项写进草稿即可。
+    recent_user = " ".join(
+        str(h.get("content") or "") for h in (history or [])[-4:] if h.get("role") == "user"
+    )
+    if require_amount_intent and (_wants_document(message) or _wants_document(recent_user)):
+        return None
+    if rounds >= max_rounds:
+        return None
+    # 已经在补信息流程里（上一轮追问过）就不再要求本轮原话出现「算钱」字样，
+    # 否则用户只回「8000 元」时会被误判为不想计算。
+    in_flow = rounds > 0
+    if require_amount_intent and not (_asks_amount(message) or in_flow):
+        return None
+
+    claims = audit.get("claims") or []
+    if not claims:
+        # 没有可计算的争议类型：只在「被辞退 + 问金额」时追问解除方式。
+        if _ambiguous_termination(message) and "claim_type" not in asked:
+            return {
+                "slot": "claim_type",
+                "label": CLAIM_TYPE_LABEL,
+                "question": CLAIM_TYPE_QUESTION,
+                "rounds_used": rounds,
+                "budget": max_rounds,
+            }
+        return None
+
+    missing = list(audit.get("missing") or [])
+    if not missing:
+        return None
+
+    ordered = [k for k in _CLARIFY_PRIORITY if k in missing]
+    ordered += [k for k in missing if k not in ordered]
+    for key in ordered:
+        if key in asked:
+            continue
+        question = CLARIFY_QUESTIONS.get(key)
+        if not question:
+            continue
+        label = SLOT_LABELS.get(key, key)
+        return {
+            "slot": key,
+            "label": label,
+            "question": question,
+            "rounds_used": rounds,
+            "budget": max_rounds,
+        }
+    return None
+
+
 def fact_context(audit: dict) -> str:
     """给模型的简洁事实约束，不含助手生成内容。"""
     if not audit.get("known") and not audit.get("claims"):
