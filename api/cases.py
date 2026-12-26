@@ -32,7 +32,7 @@ from src import case_store
 from src.case_analysis import analyze_case
 from src.case_model import Case, Event, EvidenceStatus
 from src.docx_export import export_document
-from src.documents import attach, build_document
+from src.documents import attach, build_document, document_clarify, export_name_extra
 from src.strategy import build_strategy
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
@@ -47,11 +47,21 @@ class AnalyzeRequest(BaseModel):
     use_llm: bool = True
     max_issues: int = 5
     save: bool = True
+    # 表单式录入时由前端显式指定争议焦点（闭集键名），等价于「用户已经勾选诉求」；
+    # 不传时仍按叙述关键词召回，不改变原有行为。
+    issue_keys: list[str] = []
 
 
 class DocumentRequest(BaseModel):
     doc_type: str = "arbitration_application"
     as_of: date | None = None
+    # precheck=True 时只做「关键事实是否齐全」的追问，不生成、不落库
+    precheck: bool = False
+    # 用户对本案的口语陈述，用于追问时判断上下文；不传则用案件里的争议经过
+    message: str = ""
+    # 允许模型把口语事实整理成书面表述；模型不可用时自动沿用模板。
+    # 默认关闭：离线用例与 API 调用保持纯模板、可复现；前端显式开启。
+    polish: bool = False
 
 
 class EvidenceRequest(BaseModel):
@@ -87,6 +97,7 @@ def _apply_continuation(existing: Case, fresh: Case) -> Case:
     fresh.events = _merge_events(fresh.events, existing.events)
     fresh.documents = list(existing.documents)
     fresh.notes = existing.notes
+    fresh.dispute_summary = fresh.dispute_summary or existing.dispute_summary
     fresh.audit = list(existing.audit) + list(fresh.audit)
     if not (fresh.jurisdiction.chosen or fresh.jurisdiction.region):
         fresh.jurisdiction = existing.jurisdiction
@@ -113,7 +124,9 @@ def analyze(req: AnalyzeRequest) -> dict[str, Any]:
         region=req.region or (existing.region if existing else ""),
         use_llm=req.use_llm,
         max_issues=req.max_issues,
-        issue_keys=[i.key for i in existing.issues] if existing else None,
+        issue_keys=list(dict.fromkeys(
+            ([i.key for i in existing.issues] if existing else []) + list(req.issue_keys)
+        )) or None,
     )
     if existing:
         _apply_continuation(existing, result.case)
@@ -191,16 +204,26 @@ def update_evidence(case_id: str, req: EvidenceRequest) -> dict[str, Any]:
 
 @router.post("/{case_id}/documents")
 def create_document(case_id: str, req: DocumentRequest) -> dict[str, Any]:
-    """生成文书、挂到案件上并落库。金额只来自案件里的 Amount。"""
+    """生成文书、挂到案件上并落库。金额只来自案件里的 Amount。
+
+    `precheck=True` 只返回「还缺哪项关键事实、该问什么」，不生成、不落库：
+    前端先用它追问，用户确认后再正式生成，避免缺事实时凭空补内容。
+    """
     case = _load_or_404(case_id)
+    clarify = document_clarify(
+        case, req.doc_type, message=req.message or case.dispute_summary
+    )
+    if req.precheck:
+        return {"document": None, "saved": None, "clarify": clarify}
+
     try:
-        document = build_document(case, req.doc_type, as_of=req.as_of)
+        document = build_document(case, req.doc_type, as_of=req.as_of, polish=req.polish)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
     attach(case, document)
     saved = case_store.save(case, action=f"document:{document.doc_type.value}")
-    return {"document": document.to_dict(), "saved": saved}
+    return {"document": document.to_dict(), "saved": saved, "clarify": clarify}
 
 
 @router.get("/{case_id}/documents/{document_id}/export")
@@ -215,7 +238,10 @@ def export_document_file(
     if document is None:
         raise HTTPException(status_code=404, detail=f"文书不存在：{document_id}")
 
-    content, media_type, filename = export_document(document, fmt or "docx")
+    # 文件名带上生成日期与情形，用户下载多份时不至于分不清
+    content, media_type, filename = export_document(
+        document, fmt or "docx", extra=export_name_extra(case, document)
+    )
     return Response(
         content=content,
         media_type=media_type,

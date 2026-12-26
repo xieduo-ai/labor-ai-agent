@@ -26,7 +26,8 @@ from src.case_model import (
     DocumentType,
     Issue,
 )
-from src.issue_taxonomy import LCL
+from src.fact_slots import next_clarify, required_for, SLOT_LABELS
+from src.issue_taxonomy import ISSUES, LCL
 
 # ---------- 排版常量 ----------
 
@@ -153,6 +154,143 @@ def _amount_result(case: Case, issue: Issue) -> float | None:
     if amount is None or amount.result is None:
         return None
     return float(amount.result)
+
+
+# ---------- 生成前追问（复用 fact_slots.next_clarify）----------
+
+# 导出文件名里的「情形」短标签；只用于命名，不影响正文。
+_SCENARIO_SHORT = {
+    "illegal": "违法解除",
+    "maternity": "三期违法解除",
+    "negotiate": "协商解除",
+    "layoff": "经济性裁员",
+    "incompetent": "不能胜任解除",
+    "objective": "客观情况变化",
+    "medical": "医疗期满解除",
+    "probation_fail": "试用期解除",
+    "serious_violation": "严重违纪解除",
+    "double_wage": "未签合同二倍工资",
+    "annual_leave": "未休年假",
+    "overtime": "加班费",
+    "work_injury": "工伤",
+    "wage_arrears": "欠薪",
+    "minimum_wage": "最低工资差额",
+    "refund": "押金返还",
+    "non_compete_compensation": "竞业补偿",
+    "probation_compensation": "违法试用期",
+    "service_period_penalty": "服务期违约金",
+}
+
+
+def _case_claims(case: Case) -> list[str]:
+    """案件涉及的计算场景，顺序稳定；用于判断金额类关键事实是否齐全。"""
+    claims: list[str] = []
+    for issue in case.issues:
+        spec = ISSUES.get(issue.key)
+        if spec is not None and spec.calc_scenario:
+            claims.append(spec.calc_scenario)
+    claims += [a.scenario for a in case.amounts if a.scenario]
+    return list(dict.fromkeys(c for c in claims if c))
+
+
+def _audit_from_case(case: Case) -> dict:
+    """把已落库案件还原成 next_clarify 需要的事实审计结构。
+
+    只搬运案件里已有的事实，不推断：missing 就是「必需事实里案件没有的项」。
+    """
+    claims = _case_claims(case)
+    required = required_for(claims)
+    present = {
+        k: f.value for k, f in case.facts.items()
+        if f.value not in (None, "")
+    }
+    hour_keys = [k for k in ("hrs_normal", "hrs_rest", "hrs_legal") if k in present]
+    missing = [
+        k for k in required
+        if (k == "overtime_hours" and not hour_keys) or (k != "overtime_hours" and k not in present)
+    ]
+    labels = {**SLOT_LABELS, "overtime_hours": "加班小时数（三类至少一项）"}
+    return {
+        "slots": {k: {"value": v, "label": labels.get(k, k), "display": str(v)}
+                  for k, v in present.items()},
+        "known": [k for k in present if k in labels],
+        "claims": claims,
+        "required": required,
+        "missing": missing,
+        "missing_labels": [labels.get(k, k) for k in missing],
+        "complete": not missing,
+    }
+
+
+def document_clarify(case: Case, doc_type: DocumentType | str, *, message: str = "") -> dict | None:
+    """出文书前先问最关键的一个缺失事实；不需要追问时返回 None。
+
+    问法与聊天链路完全同一份（`src.fact_slots.py::next_clarify`）：
+    文档场景不看「用户本轮是否在问赔多少钱」，只看事实是否齐全，因此显式
+    关闭金额意图门槛；其余触发条件（不再重复问已问过的槽位、轮次上限）不变。
+    """
+    payload = _audit_from_case(case)
+    if not payload["missing"]:
+        return None
+    prompt = message.strip() or case.dispute_summary or case.title
+    return next_clarify(payload, [], prompt, require_amount_intent=False)
+
+
+# ---------- 事实叙述的书面化（可选，模型不可用时用模板）----------
+
+_POLISH_PROMPT = (
+    "你是劳动争议仲裁申请书的书面化助手。把下面的事实段落改写成「事实与理由」"
+    "的书面表述：使用第三人称（申请人 / 被申请人），语言正式、简洁、按时间顺序。\n"
+    "硬约束：\n"
+    "1. 不得增加、删减、推测任何事实，不得补充年月日、公司名称、岗位或理由；\n"
+    "2. 不得新增、改动任何数字或金额，也不得改动任何「第X条」；\n"
+    "3. 只输出改写后的正文段落，段落之间空一行；不要标题、序号、解释或 Markdown。"
+)
+
+_NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_ARTICLE_REF_RE = re.compile(r"第[一二三四五六七八九十百零〇两\d]+条")
+
+
+def _polish_narrative(paragraphs: list[str], *, enabled: bool) -> tuple[list[str], str]:
+    """把口语事实整理成书面表述；返回（段落, 模式 model|template）。
+
+    只在显式开启且确实配置了模型密钥时才调用一次模型；任何异常、超长、
+    新增数字或条号都退回模板原文，保证「模型不可用也能出文书」。
+    """
+    if not enabled or not paragraphs:
+        return paragraphs, "template"
+    import config
+
+    if not getattr(config, "LLM_API_KEY", ""):
+        return paragraphs, "template"
+    source = "\n\n".join(paragraphs)
+    try:
+        from src.llm import chat
+
+        raw = chat(
+            [
+                {"role": "system", "content": _POLISH_PROMPT},
+                {"role": "user", "content": source},
+            ],
+            temperature=0,
+            retries=1,
+        )
+    except Exception:  # noqa: BLE001  模型故障不能拖垮文书生成
+        return paragraphs, "template"
+
+    polished = [p.strip() for p in re.split(r"\n{2,}", (raw or "").strip()) if p.strip()]
+    text = "\n\n".join(polished)
+    if not polished:
+        return paragraphs, "template"
+    if not (0.5 <= len(text) / max(1, len(source)) <= 2.0):
+        return paragraphs, "template"
+    # 金额与条号必须原样来自事实/闭集：既不许引入新值，也不许漏掉原值
+    src_numbers = set(_NUM_RE.findall(source))
+    if set(_NUM_RE.findall(text)) != src_numbers:
+        return paragraphs, "template"
+    if set(_ARTICLE_REF_RE.findall(text)) != set(_ARTICLE_REF_RE.findall(source)):
+        return paragraphs, "template"
+    return polished, "model"
 
 
 # ---------- 证据归并 ----------
@@ -354,8 +492,17 @@ def _narrative(case: Case) -> list[str]:
     elif reason:
         paras.append(f"被申请人以“{reason}”为由解除劳动合同（解除日期待补充）。")
 
-    if case.dispute_summary:
-        paras.append(case.dispute_summary.strip())
+    # 已陈述的程序事实也写进叙述，避免只留在要件表里
+    notice = _fact_value(case, "advance_notice")
+    if notice is True:
+        paras.append("解除前，被申请人未提前三十日以书面形式通知申请人。")
+
+    # 用户原话只在结构化叙述不足时补进来：已有「入职—工资工龄—解除」三段时
+    # 再重复一遍口语陈述只会让文书面目不清（有模型时那段会被改写，无模型时
+    # 就保留原话，宁可不写成看似书面的错误表述）。
+    summary = (case.dispute_summary or "").strip()
+    if summary and len(paras) < 2:
+        paras.append(summary)
     return paras
 
 
@@ -383,7 +530,12 @@ def _issue_section(case: Case, issue: Issue) -> list[str]:
     return lines
 
 
-def build_arbitration_application(case: Case, *, as_of: date | None = None) -> Document:
+def build_arbitration_application(
+    case: Case,
+    *,
+    as_of: date | None = None,
+    polish: bool = False,
+) -> Document:
     today = as_of or date.today()
     claims, excluded = _select_claims(case)
     # 金额为 0 的焦点（第39条合法解除）不构成金钱给付：不写成「请求支付 0 元」，
@@ -425,7 +577,8 @@ def build_arbitration_application(case: Case, *, as_of: date | None = None) -> D
 
     # 事实与理由
     lines += ["## 事实与理由", ""]
-    for para in _narrative(case):
+    narrative, polish_mode = _polish_narrative(_narrative(case), enabled=polish)
+    for para in narrative:
         lines += [para, ""]
     if claims:
         for issue in claims:
@@ -506,6 +659,11 @@ def build_arbitration_application(case: Case, *, as_of: date | None = None) -> D
     if zero_claims:
         notes_parts.append(
             "合法解除无经济补偿：" + "、".join(i.label for i in zero_claims) + "未列入请求。"
+        )
+    if polish:
+        notes_parts.append(
+            "事实表述：模型润色（数字与条号已逐项核对回原文）。" if polish_mode == "model"
+            else "事实表述：模板（模型不可用，已自动降级）。"
         )
     notes = "".join(notes_parts)
 
@@ -670,6 +828,7 @@ def build_document(
     doc_type: DocumentType | str,
     *,
     as_of: date | None = None,
+    polish: bool = False,
 ) -> Document:
     """按类型生成文书；暂不支持的类型直接报错，不返回半成品。"""
     try:
@@ -679,12 +838,30 @@ def build_document(
     if dt == DocumentType.EVIDENCE_LIST:
         return build_evidence_list(case, as_of=as_of)
     if dt == DocumentType.ARBITRATION_APPLICATION:
-        return build_arbitration_application(case, as_of=as_of)
+        return build_arbitration_application(case, as_of=as_of, polish=polish)
     if dt == DocumentType.FORCED_RESIGNATION_NOTICE:
         return build_forced_resignation_notice(case, as_of=as_of)
     if dt == DocumentType.DEMAND_LETTER:
         return build_demand_letter(case, as_of=as_of)
     raise ValueError(f"暂不支持的文书类型：{dt.value}")
+
+
+def export_name_extra(case: Case, document: Document) -> str:
+    """导出文件名的附加信息：生成日期 + 本案情形（如 20261226_违法解除）。"""
+    parts = [document.created_at.strftime("%Y%m%d")]
+    scenario = ""
+    fact = case.facts.get("termination_type")
+    if fact is not None and fact.value not in (None, ""):
+        scenario = str(fact.value)
+    else:
+        for amount in case.amounts:
+            if amount.scenario:
+                scenario = _SCENARIO_SHORT.get(amount.scenario, amount.scenario)
+                break
+    if not scenario:
+        scenario = "劳动仲裁"
+    parts.append(scenario)
+    return "_".join(p for p in parts if p)
 
 
 def attach(case: Case, document: Document) -> Document:

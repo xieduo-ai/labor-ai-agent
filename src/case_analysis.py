@@ -1032,9 +1032,12 @@ def analyze_case(
     叙述经过，也能沿用原焦点重算要件与金额，不会因为文本没有触发词而丢焦点。
     """
     text = text or ""
-    case = Case.new(title=(text.strip().splitlines()[0][:40] if text.strip() else "劳动法案件"),
-                    region=region)
+    head = text.strip().splitlines()[0][:40] if text.strip() else ""
+    case = Case.new(title=head or "劳动法案件", region=region)
     case.status = "analyzed"
+    # 保留完整叙述：文书生成前的事实追问要用它判断上下文（不是新建字段，
+    # 该字段本来就是给「争议经过」用的，此前一直空着）。
+    case.dispute_summary = text.strip()
     warnings: list[str] = []
     case.audit.append(AuditEntry(at=datetime.now(), action="analysis_started",
                                  detail={"text_length": len(text), "use_llm": use_llm}))
@@ -1076,6 +1079,12 @@ def analyze_case(
     _derive_events(case)
     if region and not _has(case.facts, "region"):
         _set_fact(case, "region", region, source="user", status=FactStatus.CONFIRMED, verified=True)
+    # 只填事实、不写叙述时（表单式录入），用已陈述的解除理由给案件一个可读标题，
+    # 避免文书标题变成「劳动人事争议仲裁申请书｜劳动法案件」。
+    if not head:
+        reason = case.facts.get("termination_reason")
+        if reason is not None and reason.value not in (None, ""):
+            case.title = str(reason.value)[:40]
 
     # 3. 焦点实例化
     matched: list[str] = []

@@ -162,7 +162,13 @@ def _is_wage_issue_local(it: dict) -> bool:
     return "试用期" in s and any(k in s for k in ("工资", "薪资", "报酬", "80%", "低于"))
 
 
-def test_e2e(repeats: int) -> None:
+def run_e2e(repeats: int) -> None:
+    """真实检索 + 模型的端到端用例（需 LLM_API_KEY）。
+
+    刻意不叫 test_*：pytest 会自动收集 test_ 开头的函数并要求参数是 fixture，
+    而本用例需要真实模型与 --repeats 参数，只在 `python eval/test_probation_rules.py --e2e`
+    时手动执行（CI 的离线门禁不跑它）。
+    """
     print(f"\n[B] 端到端（真实检索 + 模型），三年期连跑 {repeats} 次")
     import config
     from src.review import review_clause, split_clauses
@@ -202,7 +208,7 @@ if __name__ == "__main__":
     try:
         test_rule_layer()
         if args.e2e:
-            test_e2e(args.repeats)
+            run_e2e(args.repeats)
     except RuntimeError as e:  # 缺密钥等配置错误：CLI 给一行提示，不打印整段 traceback
         raise SystemExit(str(e))
     print(f"\n结果：{'全部通过' if _failed == 0 else f'{_failed} 项失败'}")

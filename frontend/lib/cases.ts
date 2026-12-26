@@ -203,6 +203,21 @@ export interface CaseAnalysisResponse {
   saved: SavedInfo | null;
 }
 
+/** 生成文书前的事实追问（来自后端 src/fact_slots.next_clarify）。 */
+export interface DocumentClarify {
+  slot: string;
+  label: string;
+  question: string;
+  rounds_used?: number;
+  budget?: number;
+}
+
+export interface DocumentResponse {
+  document: CaseDocument | null;
+  saved: SavedInfo | null;
+  clarify: DocumentClarify | null;
+}
+
 export interface ClaimItem {
   label: string;
   amount_id: string;
@@ -277,6 +292,8 @@ export interface AnalyzeCasePayload {
   as_of?: string;
   use_llm?: boolean;
   save?: boolean;
+  /** 表单式录入时显式指定争议焦点（后端闭集键名），不传则按叙述召回 */
+  issue_keys?: string[];
 }
 
 export function analyzeCase(payload: AnalyzeCasePayload): Promise<CaseAnalysisResponse> {
@@ -312,16 +329,31 @@ export function updateEvidence(caseId: string, evidence: Record<string, string>)
   );
 }
 
+export interface CreateDocumentOptions {
+  /** 只检查关键事实是否齐全并返回追问，不生成、不落库 */
+  precheck?: boolean;
+  /** 用户口语陈述，供追问判断上下文；不传则用案件里的争议经过 */
+  message?: string;
+  /** 允许模型把口语事实整理成书面表述；模型不可用时后端自动降级为模板 */
+  polish?: boolean;
+}
+
 export function createDocument(
   caseId: string,
   docType: string,
-  asOf?: string
+  options: CreateDocumentOptions = {}
 ) {
-  return request<{ document: CaseDocument; saved: SavedInfo }>(
+  return request<DocumentResponse>(
     `/api/cases/${encodeURIComponent(caseId)}/documents`,
     {
       method: "POST",
-      body: JSON.stringify({ doc_type: docType, as_of: asOf || null }),
+      body: JSON.stringify({
+        doc_type: docType,
+        as_of: null,
+        precheck: options.precheck ?? false,
+        message: options.message ?? "",
+        polish: options.polish ?? false,
+      }),
     }
   );
 }

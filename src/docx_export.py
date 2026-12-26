@@ -182,20 +182,31 @@ def render_docx(document: Document) -> bytes:
     return buffer.getvalue()
 
 
-def safe_filename(document: Document, suffix: str) -> str:
-    name = _BAD_FILENAME.sub("_", document.title or document.doc_type.value).strip("_")
+def safe_filename(document: Document, suffix: str, *, extra: str = "") -> str:
+    """文件名 = 文书标题[_附加信息（日期/情形）]；只清洗非法字符，不改写标题。"""
+    base = document.title or document.doc_type.value
+    if extra:
+        base = f"{base}_{extra}"
+    name = _BAD_FILENAME.sub("_", base).strip("_")
     return f"{(name or 'document')[:80]}{suffix}"
 
 
-def export_document(document: Document, fmt: str = "docx") -> tuple[bytes, str, str]:
+def export_document(
+    document: Document, fmt: str = "docx", *, extra: str = ""
+) -> tuple[bytes, str, str]:
     """按格式导出：返回（内容, media type, 文件名）。
 
     docx 不可用时自动退化为 Markdown，保证用户总能拿到内容。
+    `extra` 用于在文件名后追加生成日期与情形，便于用户区分多份文书。
     """
     fmt = (fmt or "docx").lower()
     if fmt != "md":
         try:
-            return render_docx(document), _MEDIA_DOCX, safe_filename(document, ".docx")
+            return render_docx(document), _MEDIA_DOCX, safe_filename(document, ".docx", extra=extra)
         except ImportError:
             pass
-    return document.content.encode("utf-8"), _MEDIA_MD, safe_filename(document, ".md")
+    return (
+        document.content.encode("utf-8"),
+        _MEDIA_MD,
+        safe_filename(document, ".md", extra=extra),
+    )

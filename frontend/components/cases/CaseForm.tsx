@@ -9,7 +9,54 @@ export interface CaseFormValues {
   start: string;
   end: string;
   region: string;
+  scenario: string;
 }
+
+/**
+ * 解除情形闭集。用户选一项就等价于「陈述了该解除理由」：
+ * — reason 写入 termination_reason 事实（决定金额口径，见 src/termination.py）
+ * — issues 作为焦点种子传给后端（不写叙述也能出案件与文书）
+ */
+export const TERMINATION_OPTIONS = [
+  { value: "", label: "暂不确定（按叙述判断）", reason: "", issues: [] as string[] },
+  {
+    value: "illegal",
+    label: "违法解除（无理由辞退 / 末位淘汰）",
+    reason: "公司无正当理由将我辞退",
+    issues: ["illegal_termination"],
+  },
+  {
+    value: "negotiate",
+    label: "协商一致解除（公司提出）",
+    reason: "公司提出协商一致解除劳动合同",
+    issues: ["severance"],
+  },
+  { value: "layoff", label: "经济性裁员", reason: "公司进行经济性裁员", issues: ["severance"] },
+  {
+    value: "incompetent",
+    label: "不能胜任工作解除",
+    reason: "公司以不能胜任工作、经培训或调岗仍不能胜任为由解除",
+    issues: ["severance"],
+  },
+  {
+    value: "objective",
+    label: "客观情况重大变化解除",
+    reason: "公司以客观情况发生重大变化为由解除劳动合同",
+    issues: ["severance"],
+  },
+  {
+    value: "probation_fail",
+    label: "试用期不符合录用条件（合法解除）",
+    reason: "公司以试用期被证明不符合录用条件为由解除",
+    issues: ["severance"],
+  },
+  {
+    value: "serious_violation",
+    label: "严重违纪（合法解除）",
+    reason: "公司以严重违反规章制度为由解除",
+    issues: ["severance"],
+  },
+] as const;
 
 interface CaseFormProps {
   form: CaseFormValues;
@@ -137,6 +184,23 @@ export function CaseForm({
                 placeholder="例如 3"
                 className={`mt-1 ${inputClass}`}
               />
+            </div>
+            <div>
+              <label htmlFor="case-scenario" className="text-[11.5px] font-medium text-white/55">
+                解除情形
+              </label>
+              <select
+                id="case-scenario"
+                value={form.scenario}
+                onChange={(e) => onChange({ scenario: e.target.value })}
+                className={`mt-1 ${inputClass}`}
+              >
+                {TERMINATION_OPTIONS.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label htmlFor="case-region" className="text-[11.5px] font-medium text-white/55">

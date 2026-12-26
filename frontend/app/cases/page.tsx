@@ -19,7 +19,7 @@ import {
   type CaseStrategy,
   type VersionItem,
 } from "@/lib/cases";
-import { CaseForm, type CaseFormValues } from "@/components/cases/CaseForm";
+import { CaseForm, TERMINATION_OPTIONS, type CaseFormValues } from "@/components/cases/CaseForm";
 import { CaseSidebar } from "@/components/cases/CaseSidebar";
 import { DeadlineList } from "@/components/cases/DeadlineList";
 import { AmountList } from "@/components/cases/AmountList";
@@ -46,6 +46,7 @@ const EMPTY_FORM: CaseFormValues = {
   start: "",
   end: "",
   region: "",
+  scenario: "",
 };
 
 function factText(record: CaseRecord | null, key: string): string {
@@ -212,6 +213,11 @@ export default function CasesPage() {
     if (form.end) facts.termination_date = form.end;
     if (form.region.trim()) facts.region = form.region.trim();
 
+    // 「解除情形」选了就等价于用户陈述了该解除理由：写入事实并用闭集焦点作种子，
+    // 这样即使不写案件叙述，也能出金额与文书。
+    const scenario = TERMINATION_OPTIONS.find((item) => item.value === form.scenario);
+    if (scenario?.reason) facts.termination_reason = scenario.reason;
+
     setAnalyzing(true);
     try {
       const res = await analyzeCase({
@@ -220,6 +226,7 @@ export default function CasesPage() {
         region: form.region.trim(),
         use_llm: useLlm,
         case_id: selectedId ?? undefined,
+        issue_keys: scenario && scenario.issues.length > 0 ? [...scenario.issues] : undefined,
       });
       setFormOpen(false);
       await applyAnalysis(res);
@@ -462,8 +469,10 @@ export default function CasesPage() {
               key={caseData.case_id}
               caseId={caseData.case_id}
               documents={caseData.documents}
+              narrative={caseData.dispute_summary || form.text}
               onSaved={handleDocumentSaved}
               onError={setError}
+              onNeedFacts={openContinue}
             />
           )}
 
