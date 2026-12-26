@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 
 import { FactTablePanel } from "@/components/fuse/FactTablePanel";
@@ -289,6 +290,13 @@ export default function FusePage() {
           同一案件的照片、视频画面、录音与文字陈述一起提交，先各自抽成事实，
           再并到同一张表里交叉核对。同一项出现两个不同值时不会替你选，
           而是把两边的原话摆出来，等你确认后才写回。
+        </p>
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-600">
+          本页只做多来源材料交叉核对；单份合同的逐条风险审查请去{" "}
+          <Link href="/review" className="font-medium text-brand hover:underline">
+            合同审查
+          </Link>
+          。
         </p>
       </header>
 

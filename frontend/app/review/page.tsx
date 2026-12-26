@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   errMessage,
   saveReplay,
@@ -272,6 +273,13 @@ export default function ReviewPage() {
       <p className="mt-1 text-sm text-slate-500">
         上传合同文件、<strong>直接拍合同照片</strong>，或粘贴正文。AI 逐条识别试用期超期、放弃社保、无补偿竞业限制等风险，
         每条结论都附可核验的法条原文。审查过程实时流式返回，每审完一条立即显示。
+      </p>
+      <p className="mt-1 text-sm text-slate-500">
+        本页只审单份合同、逐条给风险；多来源材料（照片 / 录音 / 文字）交叉核对请去{" "}
+        <Link href="/fuse" className="font-medium text-brand hover:underline">
+          多源核对
+        </Link>
+        。
       </p>
 
       {/* 计时面板：拍合同→风险 30 秒跑通的证据，答辩时直接可见 */}
