@@ -193,13 +193,15 @@ def test_export() -> None:
     case = _case(FULL_FACTS)
     doc = build_arbitration_application(case, as_of=AS_OF)
     extra = export_name_extra(case, doc)
-    check("附加信息含生成日期", "20261226" in extra, extra)
+    # 生成日期取文书自身的 created_at，不写死：写死会让这条用例在第二天必然失败
+    stamp = doc.created_at.strftime("%Y%m%d")
+    check("附加信息含生成日期", stamp in extra, extra)
     check("附加信息含情形", "违法解除" in extra, extra)
 
     content, media, name = export_document(doc, "md", extra=extra)
     check("媒体类型", media.startswith("text/markdown"), media)
     check("文件名后缀", name.endswith(".md"), name)
-    check("文件名含日期与情形", "20261226" in name and "违法解除" in name, name)
+    check("文件名含日期与情形", stamp in name and "违法解除" in name, name)
     check("文件名无非法字符", not any(ch in name for ch in '\\/:*?"<>|'), name)
     check("Markdown 与文书逐字一致", content.decode("utf-8") == doc.content)
 
@@ -231,8 +233,9 @@ def test_api_precheck_and_filename() -> None:
 
         exported = export_document_file(case_id, made["document"]["document_id"], "md")
         header = exported.headers.get("content-disposition", "")
+        stamp = made["document"]["created_at"][:10].replace("-", "")
         check("导出为附件", "attachment" in header, header)
-        check("文件名带日期", "20261226" in header or "%32%30%32%36" in header, header)
+        check("文件名带日期", stamp in header, header)
         check("文件名带情形（URL 编码）", "%E8%BF%9D%E6%B3%95%E8%A7%A3%E9%99%A4" in header, header)
     finally:
         if origin_db is None:
