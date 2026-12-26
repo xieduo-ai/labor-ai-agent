@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { errMessage, getApiBase, requestJson } from "@/lib/api";
 
 type Scenario = string;
@@ -107,35 +108,29 @@ export default function Calculator() {
   const [result, setResult] = useState<CalcResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // 由 /compare 的结论卡带参数跳进来时置 true，页面上给一句「这是从对照页带过来的」
+  const [fromCompare, setFromCompare] = useState(false);
 
   const cur = useMemo(() => byV(reason), [reason]);
 
-  async function calc() {
+  /**
+   * 真正发请求的地方：把「用哪套数值」显式传进来。
+   * 手填与深链共用同一条路径，避免出现两套算法口径。
+   */
+  async function postCalc(v: { wage: number; years: number; reason: Scenario; advance: boolean }) {
+    const scn = byV(v.reason);
     setError("");
-    const s = parseFloat(salary);
-    if (!s) {
-      setError("请填写月薪");
-      return;
-    }
-    if (cur.needYears) {
-      const y = parseFloat(years);
-      if (Number.isNaN(y)) {
-        setError("解除 / 终止类请填写工作年限");
-        return;
-      }
-    }
     setLoading(true);
     try {
-      // 统一取数层：20 秒超时，网络异常/5xx/非 JSON 都转成人话（lib/api.ts）
       const data = await requestJson<CalcResult>(`${getApiBase()}/api/calc`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          monthly_wage: s,
-          work_years: cur.needYears ? parseFloat(years) : 0,
-          scenario: reason,
+          monthly_wage: v.wage,
+          work_years: scn.needYears ? v.years : 0,
+          scenario: v.reason,
           local_avg_wage: avgWage ? parseFloat(avgWage) : null,
-          advance_notice: cur.advance ? advance : false,
+          advance_notice: scn.advance ? v.advance : false,
           unsigned_months: unsignedMonths ? parseFloat(unsignedMonths) : 11,
           leave_days: leaveDays ? parseFloat(leaveDays) : 0,
           hrs_normal: hrsNormal ? parseFloat(hrsNormal) : 0,
@@ -153,6 +148,54 @@ export default function Calculator() {
     }
   }
 
+  async function calc() {
+    const s = parseFloat(salary);
+    if (!s) {
+      setError("请填写月薪");
+      return;
+    }
+    const y = parseFloat(years);
+    if (cur.needYears && Number.isNaN(y)) {
+      setError("解除 / 终止类请填写工作年限");
+      return;
+    }
+    await postCalc({
+      wage: s,
+      years: cur.needYears ? y : 0,
+      reason,
+      advance: cur.advance ? advance : false,
+    });
+  }
+
+  /**
+   * 深链：/compare 的三张结论卡带 ?wage=&years=&scenario=[&advance=1] 跳过来，
+   * 进页面即预填并算一次，评委不用把同一组数字再手填一遍。
+   * 只在首次进入读一次地址栏；之后手改输入不会被参数覆盖，无参数的用法完全不变。
+   *
+   * 为什么放在 setTimeout 里：地址栏只有浏览器才有（静态导出的预渲染阶段没有），
+   * 而且水合完成后再改状态才不会前后不一致；React Compiler 的 lint 也不允许
+   * 在 effect 里同步 setState（会触发级联渲染）。
+   */
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const q = new URLSearchParams(window.location.search);
+      const wage = Number(q.get("wage"));
+      const target = ALL.find((s) => s.v === q.get("scenario"));
+      if (!Number.isFinite(wage) || wage <= 0 || !target) return;
+      const yearsParam = Number(q.get("years"));
+      const yearsValue = Number.isFinite(yearsParam) && yearsParam > 0 ? yearsParam : 0;
+      const adv = q.get("advance") === "1" || q.get("advance") === "true";
+      setSalary(String(wage));
+      setYears(yearsValue ? String(yearsValue) : "");
+      setReason(target.v);
+      setAdvance(target.advance ? adv : false);
+      setFromCompare(true);
+      void postCalc({ wage, years: yearsValue, reason: target.v, advance: target.advance ? adv : false });
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <div className="mx-auto max-w-2xl px-4 py-10">
       <h1 className="text-2xl font-bold text-slate-900">🧮 赔偿金计算器</h1>
@@ -160,6 +203,21 @@ export default function Calculator() {
         覆盖 11 类高频解除 / 终止与专项索赔情形。规则依据《劳动合同法》第 40、46、47、82、87 条等，
         由确定性引擎计算，不靠模型心算。
       </p>
+
+      {/* 深链解释条：从三结论对照页带参数进来时才有，说明数字是带过来的，不是自己算的 */}
+      {fromCompare && (
+        <div
+          className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 px-3 py-2 text-[12px] text-slate-700"
+          data-testid="calc-from-compare"
+        >
+          <span>
+            已按「三结论对照」页带入的事实预填并算好：月薪 {salary} 元 / 工龄 {years || 0} 年。改数字后点「计算」即可重算。
+          </span>
+          <Link href="/compare" className="font-medium text-brand hover:underline">
+            回对照页
+          </Link>
+        </div>
+      )}
 
       <div className="mt-8 space-y-4 rounded-2xl bg-white p-6 shadow-sm">
         {/* 情形选择：分组单选 */}

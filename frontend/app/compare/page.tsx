@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { errMessage, getApiBase, requestJson } from "@/lib/api";
 
@@ -179,6 +180,17 @@ export default function ComparePage() {
                   <div className="mt-1 text-2xl font-bold text-slate-300">—</div>
                 )}
               </div>
+
+              {/* 深链：把这套事实原样带到计算器，进页面就预填并算一次，不用再手填一遍 */}
+              <Link
+                href={`/worker/calculator?wage=${salary}&years=${years}&scenario=${c.scenario}${
+                  c.advance ? "&advance=1" : ""
+                }`}
+                data-testid={`compare-detail-${c.key}`}
+                className="mt-3 inline-block text-[11px] font-medium text-brand hover:underline"
+              >
+                看这一种的计算过程 →
+              </Link>
             </div>
           );
         })}

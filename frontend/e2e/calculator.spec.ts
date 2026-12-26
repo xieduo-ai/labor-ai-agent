@@ -64,3 +64,49 @@ test("计算器对残缺响应降级展示：缺 breakdown / note 不白屏", as
   await expect(page.getByTestId("calc-breakdown")).toHaveCount(0);
   await expect(page.getByText(/接口未返回计算明细/)).toBeVisible();
 });
+
+test("三结论对照 → 计算器深链：三项预填并自动复算出 48,000", async ({ page }) => {
+  const calcBodies: Array<Record<string, unknown>> = [];
+
+  await page.route("**/api/calc", async (route) => {
+    const req = JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>;
+    calcBodies.push(req);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        scenario: req.scenario,
+        label: "违法解除赔偿金（2N）",
+        amount: 48000,
+        formula: "8000 × 3 年 × 2 = 48000",
+        n_months: 3,
+        multiplier: 2,
+        extra_months: 0,
+        monthly_wage: req.monthly_wage,
+        capped: false,
+        breakdown: [],
+        note: "",
+      }),
+    });
+  });
+
+  await page.goto("/compare");
+  // 等对照页自己那三张卡出数（它也会打 /api/calc），再清空记录，只看点链接之后发的那次
+  await expect(page.getByText("¥ 48,000").first()).toBeVisible();
+  calcBodies.length = 0;
+
+  await page.getByTestId("compare-detail-illegal").click();
+  await expect(page).toHaveURL(/\/worker\/calculator\/?\?.*scenario=illegal/);
+
+  // 三个输入框（月薪 / 工龄 / 情形）都已按对照页的事实预填
+  await expect(page.getByPlaceholder("例如 8000")).toHaveValue("8000");
+  await expect(page.getByPlaceholder("例如 3.5")).toHaveValue("3");
+  await expect(page.getByRole("radio", { name: /^违法解除 \/ 终止/ })).toBeChecked();
+  // 没有点「计算」，进入即出结果，且金额与对照页一致
+  await expect(page.getByTestId("calc-result")).toContainText(/48,?000/);
+  await expect(page.getByTestId("calc-from-compare")).toBeVisible();
+  // 请求确实由前端带上参数发出，不是前端自己算的
+  expect(calcBodies).toContainEqual(
+    expect.objectContaining({ monthly_wage: 8000, work_years: 3, scenario: "illegal", advance_notice: false })
+  );
+});
